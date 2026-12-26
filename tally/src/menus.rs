@@ -10,6 +10,7 @@ use tally_core::lists::SmartList;
 use tally_core::model::{Priority, Status, Task, when};
 
 use crate::book::{change, library};
+use crate::spot::Spot;
 use crate::{looks, settings};
 use dotts_shell::icons::FileIcon;
 
@@ -76,15 +77,9 @@ pub fn priorities(mut menu: PopupMenu, task: &Task) -> PopupMenu {
 /// The Inbox, and every project under its area.
 pub fn moves(mut menu: PopupMenu, task: &Task, cx: &App) -> PopupMenu {
     let library = library(cx);
-    let to = |project: Option<String>, area: Option<String>| {
-        edit(&task.id, move |task| {
-            if task.project_id != project {
-                task.heading_id = None;
-            }
-            (task.project_id, task.area_id, task.parent_id) = (project.clone(), area.clone(), None);
-        })
-    };
-    menu = menu.scrollable(true).max_h(px(420.)).item(item("Inbox", "inbox", to(None, None)));
+    // It keeps its day, which only the Inbox itself has none of.
+    let out = edit(&task.id, |task| (task.project_id, task.area_id, task.heading_id, task.parent_id) = (None, None, None, None));
+    menu = menu.scrollable(true).max_h(px(420.)).item(item("Inbox", "inbox", out));
     let areas = library.state().areas.iter().map(Some).chain([None]);
     for area in areas {
         let id = area.map(|a| a.id.as_str());
@@ -98,7 +93,8 @@ pub fn moves(mut menu: PopupMenu, task: &Task, cx: &App) -> PopupMenu {
             menu = menu.label(area.name.clone());
         }
         for project in projects {
-            let go = to(Some(project.id.clone()), project.area_id.clone());
+            let (id, spot) = (task.id.clone(), Spot::Project(project.id.clone()));
+            let go = move |_: &mut Window, cx: &mut App| _ = change(cx, |l| crate::drops::put(l, &id, &spot, &settings::now()));
             let name = if project.emoji.is_empty() { project.name.clone() } else { format!("{} {}", project.emoji, project.name) };
             menu = menu.item(PopupMenuItem::new(name).icon(Icon::new(FileIcon("hash")).text_color(looks::colour(&project.color, cx))).checked(task.project_id.as_ref() == Some(&project.id)).on_click(move |_, window, cx| go(window, cx)));
         }
@@ -136,14 +132,19 @@ pub fn status(id: &str, status: Status) -> impl Fn(&mut Window, &mut App) + 'sta
 
 /// Ask for a name; nothing happens for none.
 pub fn ask_name(title: &'static str, now: &str, done: impl Fn(String, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
-    let input = cx.new(|cx| InputState::new(window, cx).default_value(now.to_string()).placeholder("Name"));
+    ask_words(title, "Name", now, false, done, window, cx);
+}
+
+/// Ask for a line of words, or for none where that means something.
+pub fn ask_words(title: &'static str, about: &'static str, now: &str, or_none: bool, done: impl Fn(String, &mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+    let input = cx.new(|cx| InputState::new(window, cx).default_value(now.to_string()).placeholder(about));
     let done = std::rc::Rc::new(done);
     let field = input.clone();
     dotts_shell::wake::open_dialog(window, cx, move |dialog, _, _| {
         let (field, done) = (field.clone(), done.clone());
         dialog.title(title).w(px(380.)).child(Input::new(&field)).footer(dotts_shell::wake::ok_cancel_footer("Save")).on_ok(move |_, window, cx| {
             let name = field.read(cx).value().trim().to_string();
-            if name.is_empty() {
+            if name.is_empty() && !or_none {
                 return false;
             }
             done(name, window, cx);

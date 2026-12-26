@@ -59,6 +59,8 @@ pub struct Page {
     opened: HashSet<String>,
     chosen: Option<Entity<Details>>,
     adding: Entity<InputState>,
+    /// The section it adds to, when that was asked for.
+    into: Option<String>,
     /// The board, calendar or timeline in the list's place.
     shown: Shown,
     _heard: Option<Subscription>,
@@ -73,8 +75,8 @@ pub struct Page {
 
 /// A to-do dragged in its list.
 #[derive(Clone)]
-struct Held {
-    id: String,
+pub struct Held {
+    pub id: String,
     title: String,
     depth: usize,
     of: EntityId,
@@ -82,9 +84,14 @@ struct Held {
 
 impl Render for Held {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        div().max_w(px(320.)).px_3().py_1p5().rounded(theme.radius).border_1().border_color(theme.border).bg(theme.popover).text_color(theme.popover_foreground).shadow_lg().truncate().child(self.title.clone())
+        in_hand(self.title.clone().into(), cx)
     }
+}
+
+/// What the pointer holds while something is dragged.
+pub fn in_hand(name: SharedString, cx: &App) -> Div {
+    let theme = cx.theme();
+    div().max_w(px(320.)).px_3().py_1p5().rounded(theme.radius).border_1().border_color(theme.border).bg(theme.popover).text_color(theme.popover_foreground).shadow_lg().truncate().child(name)
 }
 
 /// How far in a part is drawn.
@@ -128,6 +135,10 @@ impl Page {
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     this.add(field, window, cx);
                 }
+                // Left with nothing typed, it is the whole list's again.
+                if matches!(event, InputEvent::Blur) && this.into.is_some() && field.read(cx).value().trim().is_empty() {
+                    this.add_into(None, window, cx);
+                }
             }),
         ];
         // Midnight, or the hour the day starts at, passes with the window open.
@@ -151,6 +162,7 @@ impl Page {
             opened: HashSet::new(),
             chosen: None,
             adding,
+            into: None,
             shown: Shown::List,
             _heard: None,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
@@ -193,6 +205,11 @@ impl Page {
     }
 
     #[cfg(test)]
+    pub fn shown_ids(&self) -> Vec<String> {
+        self.rows.iter().filter_map(|row| if let Row::Task { id, .. } = row { Some(id.clone()) } else { None }).collect()
+    }
+
+    #[cfg(test)]
     pub fn details(&self) -> Option<Entity<Details>> {
         self.chosen.clone()
     }
@@ -230,9 +247,21 @@ impl Page {
             None => 0,
         };
         if let Some((at, id)) = tasks.get(next) {
-            self.list.scroll_to_reveal_item(*at);
+            self.bring_up(*at);
             self.select(id, window, cx);
         }
+    }
+
+    /// Scroll to the row `at`, clear of the section held at the top.
+    fn bring_up(&self, at: usize) {
+        // Not drawn yet, the list cannot tell what is in sight.
+        if self.list.viewport_bounds().size.height > px(0.) {
+            self.list.scroll_to_reveal_item(at);
+            if self.list.logical_scroll_top().item_ix < at {
+                return;
+            }
+        }
+        self.list.scroll_to(ListOffset { item_ix: at.saturating_sub(2), offset_in_item: px(0.) });
     }
 
     fn unfold(&mut self, id: &str, open: bool, cx: &mut Context<Self>) {
@@ -268,8 +297,23 @@ impl Page {
         }
         let mut filed = Task::default();
         file(&self.spot, &mut filed, &self.now, cx);
-        book::add(cx, |library| library.add_task(|task| (task.title, task.when, task.project_id, task.area_id) = (title, filed.when, filed.project_id, filed.area_id)));
+        let into = self.into.clone().filter(|id| library(cx).state().headings.iter().any(|h| h.id == *id));
+        book::add(cx, |library| library.add_task(|task| (task.title, task.when, task.project_id, task.area_id, task.heading_id) = (title, filed.when, filed.project_id, filed.area_id, into)));
         field.update(cx, |field, cx| field.set_value("", window, cx));
+    }
+
+    /// The field for a new to-do, for one in the section `into`. It stays
+    /// for the next one.
+    pub fn add_into(&mut self, into: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let named = into.as_deref().and_then(|id| library(cx).state().headings.iter().find(|h| h.id == id)).map(|h| h.title.clone());
+        self.into = into;
+        self.adding.update(cx, |field, cx| {
+            field.set_placeholder(named.map_or("New To-Do".into(), |name| format!("New To-Do in {name}")), window, cx);
+        });
+        if self.into.is_some() {
+            self.adding.update(cx, |field, cx| field.focus(window, cx));
+        }
+        cx.notify();
     }
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -330,11 +374,31 @@ impl Page {
                 Some(task) => self.task(at, task, depth, folded, cx).into_any_element(),
                 None => div().into_any_element(),
             },
+            Some(Row::More { section, left }) => {
+                let label = if left > 0 { format!("Show {left} more") } else { "Show fewer".into() };
+                h_flex()
+                    .px_6()
+                    .pt_1()
+                    .child(Button::new(("more", at)).ghost().small().text_color(cx.theme().muted_foreground).icon(Icon::new(FileIcon(if left > 0 { "chevron-down" } else { "chevron-up" }))).label(label).on_click(cx.listener(move |this, _, _, cx| this.unfold(&section, left > 0, cx))))
+                    .into_any_element()
+            }
             None => div().into_any_element(),
         }
     }
 
-    fn section(&self, at: usize, section: Section, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The section what is at the top belongs to, once its own row is
+    /// scrolled away.
+    fn held_section(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let top = self.list.logical_scroll_top();
+        let at = (0..self.rows.len().min(top.item_ix + 1)).rev().find(|at| matches!(self.rows[*at], Row::Section(_)))?;
+        if at == top.item_ix && top.offset_in_item <= px(0.) {
+            return None;
+        }
+        let Row::Section(section) = self.rows[at].clone() else { return None };
+        Some(self.section(at, section, cx).pt_2())
+    }
+
+    fn section(&self, at: usize, section: Section, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         let accent = section.list.map(looks::list);
         h_flex()
@@ -362,14 +426,25 @@ impl Page {
                 this.child(div().text_xs().text_color(theme.muted_foreground).child(format!("{}/{}", section.done, section.all)))
                     .child(ProgressCircle::new(("section", at)).xsmall().value(section.done as f32 * 100. / section.all as f32))
             })
+            .when_some(section.heading.clone().filter(|_| !book::locked(cx)), |this, id| {
+                this.child(Button::new(("section-add", at)).ghost().xsmall().icon(Icon::new(FileIcon("plus"))).tooltip("New to-do in this section").on_click(cx.listener(move |this, _, window, cx| this.add_into(Some(id.clone()), window, cx))))
+            })
             .when_some(section.heading, |this, id| {
-                let title = section.title;
+                let (title, note) = (section.title, section.note);
                 this.child(Button::new(("section-menu", at)).ghost().xsmall().icon(Icon::new(FileIcon("ellipsis"))).tooltip("Section").dropdown_menu(move |menu, _, _| {
                     let (rename, delete, name) = (id.clone(), id.clone(), title.clone());
+                    let (describe, about, up, down) = (id.clone(), note.clone(), id.clone(), id.clone());
                     menu.item(menus::item("Rename", "pencil", move |window, cx| {
                         let id = rename.clone();
                         menus::ask_name("Rename Section", &name, move |name, _, cx| _ = change(cx, |l| l.edit_heading(&id, |h| h.title = name)), window, cx);
                     }))
+                    .item(menus::item(if note.is_empty() { "Add Description" } else { "Edit Description" }, "text-align-start", move |window, cx| {
+                        let id = describe.clone();
+                        menus::ask_words("Description", "What this section is for", &about, true, move |words, _, cx| _ = change(cx, |l| l.edit_heading(&id, |h| h.description = words)), window, cx);
+                    }))
+                    .item(menus::item("Move Up", "arrow-up", move |_, cx| move_section(&up, -1, cx)))
+                    .item(menus::item("Move Down", "arrow-down", move |_, cx| move_section(&down, 1, cx)))
+                    .separator()
                     .item(menus::item("Delete Section", "trash", move |window, cx| {
                         let id = delete.clone();
                         menus::confirm("Delete this section?", "Its to-dos stay in the project. This can’t be undone.", "Delete Section", move |_, cx| _ = change(cx, |l| l.delete_heading(&id)), window, cx);
@@ -468,7 +543,7 @@ impl Page {
                     .when_some(task.priority, |this, priority| this.child(div().pt(px(3.)).child(Icon::new(FileIcon("flag")).size(px(14.)).text_color(looks::priority(priority))))),
             );
         let held = Held { id: task.id.clone(), title, depth, of: cx.entity_id() };
-        let row = div().id(("row", at)).debug_selector(|| format!("row-{}", task.id)).when(drops::by_hand(&self.spot), |this| this.on_drag(held, |held, _, _, cx| {
+        let row = div().id(("row", at)).debug_selector(|| format!("row-{}", task.id)).when(!book::locked(cx), |this| this.on_drag(held, |held, _, _, cx| {
             cx.stop_propagation();
             cx.new(|_| held.clone())
         }));
@@ -478,7 +553,7 @@ impl Page {
     fn drag_over(&mut self, event: &DragMoveEvent<Held>, cx: &mut Context<Self>) {
         let held = event.drag(cx).clone();
         let at = event.event.position;
-        if held.of != cx.entity_id() {
+        if held.of != cx.entity_id() || !drops::by_hand(&self.spot) {
             return;
         }
         let landing = event.bounds.contains(&at).then(|| {
@@ -588,8 +663,12 @@ impl Content for Page {
             above = library(cx).task(&id).and_then(|t| t.parent_id.clone());
         }
         self.refresh(cx);
+        // Among those its section does not show at first.
+        if !self.rows.iter().any(|row| matches!(row, Row::Task { id, .. } if *id == task.id)) && let Some(section) = task.heading_id.clone() {
+            self.unfold(&section, true, cx);
+        }
         if let Some(at) = self.rows.iter().position(|row| matches!(row, Row::Task { id, .. } if *id == task.id)) {
-            self.list.scroll_to_reveal_item(at);
+            self.bring_up(at);
         }
         self.select(&task.id, window, cx);
         // Once the dialog it was found in has closed and given the keys back.
@@ -658,10 +737,21 @@ impl Render for Page {
                 } else if self.rows.is_empty() {
                     this.child(Empty::new().child(EmptyHeader::new().title(EmptyTitle::new().child("Nothing here")).description(EmptyDescription::new().child(empty(&self.spot)))))
                 } else {
-                    this.child(rows.size_full()).vertical_scrollbar(&self.list)
+                    this.relative().child(rows.size_full()).when_some(self.held_section(cx), |this, section| this.child(div().id("held-section").absolute().top_0().left_0().right_0().bg(cx.theme().background).child(column(div()).child(section)))).vertical_scrollbar(&self.list)
                 }
             }))
     }
+}
+
+/// Move a section `by` places among its project's.
+fn move_section(id: &str, by: isize, cx: &mut App) {
+    let Some(project) = library(cx).state().headings.iter().find(|h| h.id == id).and_then(|h| h.project_id.clone()) else { return };
+    let mut ids: Vec<String> = library(cx).headings(&project).iter().map(|h| h.id.clone()).collect();
+    let Some(at) = ids.iter().position(|known| known == id) else { return };
+    let to = at.saturating_add_signed(by).min(ids.len() - 1);
+    let held = ids.remove(at);
+    ids.insert(to, held);
+    change(cx, |l| l.lay_out_project(&[], &ids.iter().map(String::as_str).collect::<Vec<_>>()));
 }
 
 fn empty(spot: &Spot) -> &'static str {

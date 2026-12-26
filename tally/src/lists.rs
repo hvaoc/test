@@ -8,7 +8,7 @@ use dotts_shell::registry::{PanelProvider, provide_panel};
 use dotts_shell::{Panel, settings as kept};
 use gpui_kit::component::alert::Alert;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::menu::DropdownMenu as _;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::sidebar::{Sidebar, SidebarCollapsible, SidebarGroup, SidebarMenu, SidebarMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
@@ -20,7 +20,8 @@ use tally_core::model::{Project, Status};
 use crate::book::{self, change, library};
 use crate::settings::{self, Tally};
 use crate::spot::Spot;
-use crate::{looks, menus};
+use crate::page::Held;
+use crate::{drops, looks, menus};
 
 pub const LISTS: Panel = Panel("lists");
 
@@ -42,11 +43,99 @@ impl Lists {
 /// A row that shows `spot`, in a tab of its own with ⌘ held.
 fn row(spot: Spot, name: String, icon: Icon, front: Option<&Spot>) -> SidebarMenuItem {
     let active = front == Some(&spot);
+    let (here, called) = (spot.clone(), SharedString::from(name.clone()));
     SidebarMenuItem::new(name).id(SharedString::from(spot.path().to_string_lossy().to_string())).icon(icon).active(active).on_click(move |event, window, cx| {
         let (spot, own_tab) = (spot.clone(), event.modifiers().secondary(cx));
         // Once the click is over: what is shown draws this panel again.
         window.defer(cx, move |window, cx| crate::show(&spot, own_tab, window, cx));
     })
+    .row(move |row, _, cx| {
+        let locked = book::locked(cx);
+        let over = cx.theme().primary.opacity(0.22);
+        let (on, for_task, for_row) = (here.clone(), here.clone(), here.clone());
+        let carried = Carried { spot: here.clone(), name: called.clone() };
+        row.debug_selector(|| here.path().to_string_lossy().into_owned())
+            .when(!locked && takes(&here, &here), |this| this.on_drag(carried, |carried, _, _, cx| cx.new(|_| carried.clone())))
+            .can_drop(move |held, _, _| match held.downcast_ref::<Carried>() {
+                Some(held) => held.spot != on && takes(&on, &held.spot),
+                None => held.is::<Held>() && !locked && drops::takes(&on),
+            })
+            .drag_over::<Carried>(move |style, _, _, _| style.bg(over))
+            .drag_over::<Held>(move |style, _, _, _| style.bg(over))
+            .on_drop(move |held: &Carried, _, cx| carry(&held.spot, &for_row, cx))
+            .on_drop(move |held: &Held, _, cx| _ = change(cx, |l| drops::put(l, &held.id, &for_task, &settings::now())))
+    })
+}
+
+/// A row of the lists being dragged to another place among its kind.
+#[derive(Clone)]
+struct Carried {
+    spot: Spot,
+    name: SharedString,
+}
+
+impl Render for Carried {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::page::in_hand(self.name.clone(), cx)
+    }
+}
+
+/// Whether one row's `held` can be let go of on `on`.
+fn takes(on: &Spot, held: &Spot) -> bool {
+    let middle = |list: &SmartList| !matches!(list, SmartList::Inbox | SmartList::Logbook | SmartList::Trash);
+    match (held, on) {
+        (Spot::List(held), Spot::List(on)) => middle(held) && middle(on),
+        (Spot::Project(_), Spot::Project(_) | Spot::Area(_)) | (Spot::View(_), Spot::View(_)) => true,
+        _ => false,
+    }
+}
+
+/// The projects of an area, or of none, in order.
+fn projects_in(library: &tally_core::Library, area: Option<&str>) -> Vec<String> {
+    let known = |id: &&str| library.area(id).is_some();
+    let mut projects: Vec<&Project> = library.state().projects.iter().filter(|p| p.status == Status::Open && p.area_id.as_deref().filter(known) == area).collect();
+    projects.sort_by(|a, b| a.order.unwrap_or(0.).total_cmp(&b.order.unwrap_or(0.)));
+    projects.into_iter().map(|p| p.id.clone()).collect()
+}
+
+/// Let go of `held` on `on`.
+fn carry(held: &Spot, on: &Spot, cx: &mut App) {
+    match (held, on) {
+        (Spot::List(held), Spot::List(on)) => kept::update::<Tally>(cx, |s| {
+            let keys: Vec<String> = s.middle().iter().map(|list| list.key().into()).collect();
+            s.list_order = drops::placed(&keys, held.key(), on.key());
+        }),
+        (Spot::Project(held), Spot::Project(_) | Spot::Area(_)) => {
+            let (area, before) = match on {
+                Spot::Area(area) => (Some(area.clone()), ""),
+                Spot::Project(on) => (library(cx).project(on).and_then(|p| p.area_id.clone()).filter(|id| library(cx).area(id).is_some()), on.as_str()),
+                _ => return,
+            };
+            file_project(held, area, before, cx);
+        }
+        (Spot::View(held), Spot::View(on)) => {
+            let ids: Vec<String> = library(cx).state().views.iter().map(|v| v.id.clone()).collect();
+            let order = drops::placed(&ids, held, on);
+            change(cx, |l| l.reorder_views(&order.iter().map(String::as_str).collect::<Vec<_>>()));
+        }
+        _ => {}
+    }
+}
+
+/// Put a project in `area`, in the place of the project `before` or last.
+/// Its to-dos go along.
+fn file_project(id: &str, area: Option<String>, before: &str, cx: &mut App) {
+    let order = drops::placed(&projects_in(library(cx), area.as_deref()), id, before);
+    change(cx, |l| {
+        if l.project(id).is_some_and(|p| p.area_id != area) {
+            l.edit_project(id, |p| p.area_id = area.clone())?;
+            let inside: Vec<String> = l.state().tasks.iter().filter(|t| t.project_id.as_deref() == Some(id)).map(|t| t.id.clone()).collect();
+            for task in inside {
+                l.edit_task(&task, |t| t.area_id = area.clone())?;
+            }
+        }
+        l.reorder_projects(&order.iter().map(String::as_str).collect::<Vec<_>>())
+    });
 }
 
 fn icon(name: &'static str, colour: Hsla) -> Icon {
@@ -70,8 +159,22 @@ fn project(project: &Project, (done, all): (usize, usize), front: Option<&Spot>,
                     .child(ProgressCircle::new(ring.clone()).xsmall().color(colour).value(done as f32 * 100. / all as f32))
             })
         })
-        .context_menu(move |menu, _, _| {
+        .context_menu(move |mut menu, _, cx| {
             let (rename, delete) = (menu_id.clone(), menu_id.clone());
+            let now = library(cx).project(&menu_id).and_then(|p| p.area_id.clone());
+            let areas: Vec<(Option<String>, String)> = library(cx).state().areas.iter().map(|a| (Some(a.id.clone()), a.name.clone())).collect();
+            if !areas.is_empty() {
+                menu = menu.label("Area");
+                for (area, name) in areas.into_iter().chain([(None, "No area".to_string())]) {
+                    let (id, on) = (menu_id.clone(), now == area);
+                    menu = menu.item(PopupMenuItem::new(name).checked(on).on_click(move |_, _, cx| {
+                        if !on {
+                            file_project(&id, area.clone(), "", cx);
+                        }
+                    }));
+                }
+                menu = menu.separator();
+            }
             menu.item(menus::item("Rename", "pencil", move |window, cx| rename_project(&rename, window, cx))).item(menus::item("Delete Project", "trash", move |window, cx| delete_project(&delete, window, cx)))
         })
 }
@@ -121,7 +224,9 @@ impl Render for Lists {
         let state = library.state();
         // Said for the lists that ask to be dealt with.
         let counts: HashMap<SmartList, usize> = [SmartList::Inbox, SmartList::Today, SmartList::Overdue].into_iter().map(|list| (list, lists::of(list, state, &now).len())).collect();
-        let smart = SidebarMenu::new().children(SmartList::ALL.map(|list| {
+        let [first, second, third, fourth, fifth] = kept::with(Tally::middle);
+        let order = [SmartList::Inbox, first, second, third, fourth, fifth, SmartList::Logbook, SmartList::Trash];
+        let smart = SidebarMenu::new().children(order.map(|list| {
             let (name, colour) = looks::list(list);
             row(Spot::List(list), list.title().into(), icon(name, colour), front).suffix(count(counts.get(&list).copied().unwrap_or(0)))
         }));
@@ -135,12 +240,9 @@ impl Render for Lists {
             }
         }
         let folded = kept::with(|s: &Tally| s.folded_areas.clone());
-        let mut projects: Vec<&Project> = state.projects.iter().filter(|p| p.status == Status::Open).collect();
-        projects.sort_by(|a, b| a.order.unwrap_or(0.).total_cmp(&b.order.unwrap_or(0.)));
         let inside = |area: Option<&str>| {
             // An area that is gone holds nothing.
-            let of = |p: &Project| p.area_id.as_deref().filter(|id| state.areas.iter().any(|a| a.id == *id)) == area;
-            projects.iter().filter(|p| of(p)).map(|p| project(p, progress.get(p.id.as_str()).copied().unwrap_or_default(), front, cx)).collect::<Vec<_>>()
+            projects_in(library, area).iter().filter_map(|id| library.project(id)).map(|p| project(p, progress.get(p.id.as_str()).copied().unwrap_or_default(), front, cx)).collect::<Vec<_>>()
         };
         let areas = state.areas.iter().map(|area| {
             let name = if area.emoji.is_empty() { area.name.clone() } else { format!("{} {}", area.emoji, area.name) };

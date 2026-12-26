@@ -12,6 +12,7 @@ use futures_util::StreamExt as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use serde_json::Value;
+use tally_core::lists::SmartList;
 use tally_core::Library;
 use tally_core::net::{Http, listen};
 use tally_core::sync::{self, Account, Heard, Presence, Trouble, Workspace};
@@ -412,21 +413,29 @@ impl Team {
             return;
         }
         let settings = kept::current::<Tally>();
-        if let Err(error) = SHARED.iter().try_for_each(|(key, get, _)| library(cx).store.set_shared_setting(key, &Value::from(get(&settings)))) {
+        if let Err(error) = SHARED.iter().try_for_each(|(key, get, _)| library(cx).store.set_shared_setting(key, &get(&settings))) {
             log::error!("tally: the settings were not kept for the account: {error}");
         }
         self.changed(cx);
     }
 }
 
-type Shared = (&'static str, fn(&Tally) -> bool, fn(&mut Tally, bool));
+/// One's name, what it is now, and how to take another; what makes no sense
+/// is left.
+type Shared = (&'static str, fn(&Tally) -> Value, fn(&mut Tally, &Value));
 
 /// The settings that are a person's on all their devices, as the older apps
 /// name them.
-const SHARED: [Shared; 3] = [
-    ("showCompleted", |s| s.show_completed, |s, on| s.show_completed = on),
-    ("keepCompletedInPlace", |s| s.keep_completed_in_place, |s, on| s.keep_completed_in_place = on),
-    ("centeredContent", |s| s.centered_content, |s, on| s.centered_content = on),
+const SHARED: [Shared; 5] = [
+    ("showCompleted", |s| s.show_completed.into(), |s, on| s.show_completed = on.as_bool().unwrap_or(s.show_completed)),
+    ("keepCompletedInPlace", |s| s.keep_completed_in_place.into(), |s, on| s.keep_completed_in_place = on.as_bool().unwrap_or(s.keep_completed_in_place)),
+    ("centeredContent", |s| s.centered_content.into(), |s, on| s.centered_content = on.as_bool().unwrap_or(s.centered_content)),
+    ("partialExpandCount", |s| s.section_count.into(), |s, n| s.section_count = n.as_f64().map_or(s.section_count, |n| n.clamp(1., 100.) as u32)),
+    ("smartListOrder", |s| s.middle().map(SmartList::key).to_vec().into(), |s, ids| {
+        if let Some(ids) = ids.as_array() {
+            s.list_order = ids.iter().filter_map(|id| id.as_str().map(Into::into)).collect();
+        }
+    }),
 ];
 
 fn take_settings(cx: &mut App) {
@@ -439,8 +448,8 @@ pub fn take(theirs: &serde_json::Map<String, Value>, cx: &mut App) {
     let now = kept::current::<Tally>();
     let mut then = now.clone();
     for (key, _, set) in SHARED {
-        if let Some(on) = theirs.get(key).and_then(Value::as_bool) {
-            set(&mut then, on);
+        if let Some(value) = theirs.get(key) {
+            set(&mut then, value);
         }
     }
     if then != now {

@@ -15,6 +15,9 @@ use crate::spot::Spot;
 pub enum Row {
     Section(Section),
     Task { id: String, depth: usize, folded: Option<bool> },
+    /// The rest of a long section: how many are not shown, or none when they
+    /// all are.
+    More { section: String, left: usize },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -32,7 +35,8 @@ pub struct Section {
 
 type Part<'a> = (Option<Section>, Vec<&'a Task>);
 
-/// `opened` are the to-dos whose parts are shown.
+/// `opened` are the to-dos whose parts are shown, and the sections shown
+/// whole.
 pub fn rows(spot: &Spot, library: &Library, settings: &Tally, now: &Now, opened: &HashSet<String>) -> Vec<Row> {
     let state = library.state();
     let mut children: HashMap<&str, Vec<&Task>> = HashMap::new();
@@ -45,13 +49,16 @@ pub fn rows(spot: &Spot, library: &Library, settings: &Tally, now: &Now, opened:
     let mut rows = Vec::new();
     for (section, tasks) in parts(spot, library, settings, now) {
         let folded = section.as_ref().is_some_and(|s| s.folded);
+        let long = section.as_ref().and_then(|s| s.heading.clone()).filter(|_| tasks.len() > settings.section_count.max(1) as usize);
         rows.extend(section.map(Row::Section));
         if folded {
             continue;
         }
-        for task in tasks {
+        let shown = if long.as_ref().is_some_and(|id| !opened.contains(id)) { settings.section_count.max(1) as usize } else { tasks.len() };
+        for task in &tasks[..shown] {
             push(task, 0, &children, opened, &mut rows);
         }
+        rows.extend(long.map(|section| Row::More { section, left: tasks.len() - shown }));
     }
     rows
 }
@@ -170,6 +177,7 @@ mod tests {
         rows.iter()
             .map(|row| match row {
                 Row::Section(section) => format!("# {} {}/{}", section.title, section.done, section.all),
+                Row::More { left, .. } => format!("more {left}"),
                 Row::Task { id, depth, .. } => format!("{}{}", "  ".repeat(*depth), library.task(id).unwrap().title),
             })
             .collect()

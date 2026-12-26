@@ -488,3 +488,55 @@ fn the_older_apps_to_dos_are_brought_and_what_cannot_be_is_said(cx: &mut TestApp
     assert_eq!(run.cx.update(|_, cx| library(cx).task(&id).unwrap().title.clone()), "From before");
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+#[gpui::test]
+fn the_lists_take_to_dos_and_are_dragged_into_order(cx: &mut TestAppContext) {
+    let mut run = run(cx);
+    let (_, _, ids) = run.laid_out(Display::default(), &[("a", None, None)]);
+    let spot_row = |run: &mut Run, path: &str| run.at(path.to_string()).center();
+    // A to-do on a list: planned for then.
+    let (row, someday) = (run.at(format!("row-{}", ids[0])).center(), spot_row(&mut run, "tally:/list/someday"));
+    run.drag(row, someday);
+    assert_eq!(run.task(&ids[0]).when.as_deref(), Some(when::SOMEDAY));
+    // The five in the middle change places; the Inbox stays first.
+    let order = |run: &mut Run| run.cx.update(|_, _| dotts_shell::settings::with(crate::settings::Tally::middle).map(SmartList::key).join(" "));
+    let (from, to) = (spot_row(&mut run, "tally:/list/today"), spot_row(&mut run, "tally:/list/overdue"));
+    run.drag(from, to);
+    assert_eq!(order(&mut run), "upcoming overdue today anytime someday");
+    let (from, to) = (spot_row(&mut run, "tally:/list/someday"), spot_row(&mut run, "tally:/list/inbox"));
+    run.drag(from, to);
+    assert_eq!(order(&mut run), "upcoming overdue today anytime someday");
+    // A project on an area is filed there, with what is in it.
+    let project = run.task(&ids[0]).project_id.unwrap();
+    let area = run.cx.update(|_, cx| library(cx).state().areas[0].id.clone());
+    let (from, to) = (spot_row(&mut run, &format!("tally:/project/{project}")), spot_row(&mut run, &format!("tally:/area/{area}")));
+    run.drag(from, to);
+    assert_eq!(run.cx.update(|_, cx| library(cx).project(&project).unwrap().area_id.clone()), Some(area.clone()));
+    assert_eq!(run.task(&ids[0]).area_id, Some(area));
+}
+
+#[gpui::test]
+fn a_long_section_shows_its_first_and_a_new_to_do_goes_into_it(cx: &mut TestAppContext) {
+    let mut run = run(cx);
+    let titles: Vec<String> = (0..14).map(|n| format!("n{n}")).collect();
+    let tasks: Vec<_> = titles.iter().map(|title| (title.as_str(), None, None)).collect();
+    let (_, [_, build], ids) = run.laid_out(Display::default(), &tasks);
+    let shown = |run: &mut Run| {
+        let page = run.page();
+        run.cx.update(|_, cx| page.read(cx).shown_ids())
+    };
+    assert_eq!(shown(&mut run), ids[..10]);
+    // One looked for among the rest is shown.
+    let page = run.page();
+    run.cx.update(|window, cx| page.update(cx, |page, cx| dotts_shell::Content::reveal(page, Some(&ids[12]), None, window, cx)));
+    run.cx.run_until_parked();
+    assert_eq!((shown(&mut run).len(), run.chosen()), (14, Some(ids[12].clone())));
+    // The field stays with the section for the next one.
+    run.cx.update(|window, cx| page.update(cx, |page, cx| page.add_into(Some(build.clone()), window, cx)));
+    for title in ["First", "Second"] {
+        run.cx.simulate_input(title);
+        run.keys("enter");
+    }
+    let sections = run.cx.update(|_, cx| ["First", "Second"].map(|title| library(cx).state().tasks.iter().find(|t| t.title == title).unwrap().heading_id.clone()));
+    assert_eq!(sections, [Some(build.clone()), Some(build)]);
+}

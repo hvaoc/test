@@ -7,6 +7,7 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::component::setting::{NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage};
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
+use tally_core::lists::SmartList;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -15,23 +16,37 @@ pub struct Tally {
     pub show_completed: bool,
     /// They stay where they were, not under the open ones.
     pub keep_completed_in_place: bool,
+    /// How many to-dos a long section shows before the rest are asked for.
+    pub section_count: u32,
     /// The page's words in a column down the middle.
     pub centered_content: bool,
     /// The hour a day begins; before it, it is still yesterday.
     pub day_start_hour: u32,
     /// The areas folded away in the lists.
     pub folded_areas: Vec<String>,
+    /// The lists between the Inbox and the Logbook, in the person's order.
+    pub list_order: Vec<String>,
     /// How each list that is not a plain list is laid out, by its path.
     pub displays: std::collections::BTreeMap<String, crate::groups::Display>,
 }
 
 impl Default for Tally {
     fn default() -> Self {
-        Tally { show_completed: true, keep_completed_in_place: false, centered_content: false, day_start_hour: 0, folded_areas: Vec::new(), displays: Default::default() }
+        Tally { show_completed: true, keep_completed_in_place: false, section_count: 10, centered_content: false, day_start_hour: 0, folded_areas: Vec::new(), list_order: Vec::new(), displays: Default::default() }
     }
 }
 
 impl settings::Section for Tally {}
+
+impl Tally {
+    /// The lists between the Inbox and the Logbook, in order. Any the order
+    /// does not name come last.
+    pub fn middle(&self) -> [SmartList; 5] {
+        let mut lists = [SmartList::Today, SmartList::Upcoming, SmartList::Overdue, SmartList::Anytime, SmartList::Someday];
+        lists.sort_by_key(|list| self.list_order.iter().position(|key| key == list.key()).unwrap_or(usize::MAX));
+        lists
+    }
+}
 
 pub fn current() -> Tally {
     settings::current()
@@ -70,6 +85,11 @@ fn general() -> SettingPage {
             switch("Show in projects", "Finished to-dos stay in their project, crossed out.", |s| s.show_completed, |s, on| s.show_completed = on),
             switch("Keep in place", "They stay where they were instead of moving below the open ones.", |s| s.keep_completed_in_place, |s, on| s.keep_completed_in_place = on),
         ]),
+        SettingGroup::new().title("Sections").items([SettingItem::new(
+            "Shown at first",
+            SettingField::number_input(NumberFieldOptions { min: 1., max: 100., step: 1. }, |_| settings::with(|s: &Tally| f64::from(s.section_count)), |n, cx| settings::update::<Tally>(cx, |s| s.section_count = n.clamp(1., 100.) as u32)),
+        )
+        .description("How many to-dos a project's section shows before the rest are asked for.")]),
         SettingGroup::new().title("Days").items([SettingItem::new(
             "Day starts at",
             SettingField::number_input(hours, |_| settings::with(|s: &Tally| f64::from(s.day_start_hour)), |hour, cx| settings::update::<Tally>(cx, |s| s.day_start_hour = hour.clamp(0., 12.) as u32)),

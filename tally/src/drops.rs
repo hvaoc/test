@@ -3,7 +3,7 @@
 
 use tally_core::dates::Now;
 use tally_core::lists::{SmartList, is_due, parts};
-use tally_core::model::{State, Task, when};
+use tally_core::model::{State, Status, Task, when};
 use tally_core::Library;
 
 use crate::rows::{Row, Section};
@@ -36,6 +36,8 @@ pub fn landing(rows: &[Row], dragged: &str, gap: usize, wanted: isize) -> Option
     let end = (start + 1..rows.len()).find(|at| depth_of(*at).is_none_or(|depth| depth <= own)).unwrap_or(rows.len());
     // Anywhere in itself is where it is.
     let gap = if (start..=end).contains(&gap) { start } else { gap.min(rows.len()) };
+    // Under a section's "more" is the end of what it shows.
+    let gap = if gap > 0 && matches!(rows[gap - 1], Row::More { .. }) { gap - 1 } else { gap };
     let others = |at: &usize| !(start..end).contains(at);
     let above: Vec<usize> = (0..gap).filter(others).rev().collect();
     let below: Vec<usize> = (gap..rows.len()).filter(others).collect();
@@ -90,6 +92,63 @@ pub fn land(library: &mut Library, spot: &Spot, dragged: &str, landing: &Landing
     Ok(())
 }
 
+/// `id` let go of on `spot` in the lists: whether that means anything, and
+/// what it then becomes.
+pub fn takes(spot: &Spot) -> bool {
+    !matches!(spot, Spot::List(SmartList::Overdue) | Spot::View(_))
+}
+
+pub fn put(library: &mut Library, id: &str, spot: &Spot, now: &Now) -> tally_core::Result<()> {
+    let Some(task) = library.task(id).cloned() else { return Ok(()) };
+    match spot {
+        Spot::List(SmartList::Logbook) => return if task.is_open() { library.set_status(id, Status::Completed) } else { Ok(()) },
+        Spot::List(SmartList::Trash) => return library.set_status(id, Status::Trashed),
+        _ if !takes(spot) => return Ok(()),
+        _ if task.is_trashed() => library.set_status(id, Status::Open)?,
+        _ => {}
+    }
+    let place = match spot {
+        Spot::List(SmartList::Inbox) => (None, None),
+        Spot::Project(project) => (Some(project.clone()), library.project(project).and_then(|p| p.area_id.clone())),
+        Spot::Area(area) => (None, Some(area.clone())),
+        _ => {
+            let day = match spot {
+                Spot::List(SmartList::Today) => Some(when::TODAY.into()),
+                Spot::List(SmartList::Upcoming) => Some(tally_core::dates::add_days(&now.today, 1)),
+                Spot::List(SmartList::Someday) => Some(when::SOMEDAY.into()),
+                _ => None,
+            };
+            return library.edit_task(id, |t| crate::menus::set_when(t, day));
+        }
+    };
+    if (&task.project_id, &task.area_id) == (&place.0, &place.1) && task.parent_id.is_none() && !matches!(spot, Spot::List(_)) {
+        return Ok(());
+    }
+    library.edit_task(id, |t| {
+        (t.project_id, t.area_id) = place.clone();
+        (t.heading_id, t.parent_id) = (None, None);
+        if matches!(spot, Spot::List(_)) {
+            crate::menus::set_when(t, None);
+        }
+    })?;
+    for part in under(library.state(), id) {
+        library.edit_task(&part, |t| {
+            (t.project_id, t.area_id) = place.clone();
+            t.heading_id = None;
+        })?;
+    }
+    Ok(())
+}
+
+/// `ids` with `held` let go of on `on`: in its place, those between moved
+/// up or down. One from elsewhere goes before it.
+pub fn placed(ids: &[String], held: &str, on: &str) -> Vec<String> {
+    let at = ids.iter().position(|id| id == on).unwrap_or(ids.len());
+    let mut ids: Vec<String> = ids.iter().filter(|id| *id != held).cloned().collect();
+    ids.insert(at.min(ids.len()), held.into());
+    ids
+}
+
 /// Its parts, and theirs.
 fn under(state: &State, id: &str) -> Vec<String> {
     let mut found = vec![id.to_string()];
@@ -108,6 +167,44 @@ fn under(state: &State, id: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_takes_the_place_of_another() {
+        let ids = ["a", "b", "c"].map(String::from);
+        assert_eq!(placed(&ids, "a", "c").concat(), "bca");
+        assert_eq!(placed(&ids, "c", "a").concat(), "cab");
+        assert_eq!(placed(&ids, "x", "b").concat(), "axbc");
+        assert_eq!(placed(&ids, "b", "b").concat(), "abc");
+        assert_eq!(placed(&ids, "x", "gone").concat(), "abcx");
+    }
+
+    #[test]
+    fn let_go_of_on_a_list_it_is_of_that_list() {
+        let now = Now { today: "2026-12-26".into(), minutes: 0 };
+        let mut library = Library::in_memory().unwrap();
+        let area = library.add_area("Home", "").unwrap();
+        let project = library.add_project("Shed", Some(&area), "").unwrap();
+        let whole = library.add_task(|t| t.title = "whole".into()).unwrap();
+        let part = library.add_task(|t| t.parent_id = Some(whole.clone())).unwrap();
+        put(&mut library, &whole, &Spot::Project(project.clone()), &now).unwrap();
+        for id in [&whole, &part] {
+            let task = library.task(id).unwrap();
+            assert_eq!((task.project_id.as_ref(), task.area_id.as_ref()), (Some(&project), Some(&area)));
+        }
+        let when = |library: &Library| library.task(&whole).unwrap().when.clone();
+        for (list, day) in [(SmartList::Today, Some("today")), (SmartList::Upcoming, Some("2026-12-27")), (SmartList::Someday, Some("someday")), (SmartList::Anytime, None)] {
+            put(&mut library, &whole, &Spot::List(list), &now).unwrap();
+            assert_eq!(when(&library).as_deref(), day);
+        }
+        put(&mut library, &whole, &Spot::List(SmartList::Trash), &now).unwrap();
+        assert!(library.task(&whole).unwrap().is_trashed());
+        put(&mut library, &whole, &Spot::List(SmartList::Inbox), &now).unwrap();
+        let task = library.task(&whole).unwrap();
+        assert!(task.is_open() && task.project_id.is_none() && task.area_id.is_none());
+        assert_eq!(library.task(&part).unwrap().parent_id.as_ref(), Some(&whole));
+        put(&mut library, &whole, &Spot::List(SmartList::Logbook), &now).unwrap();
+        assert!(library.task(&whole).unwrap().is_logged());
+    }
 
     fn row(id: &str, depth: usize) -> Row {
         Row::Task { id: id.into(), depth, folded: None }
