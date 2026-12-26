@@ -52,3 +52,29 @@ pub fn colour(hex: &str, cx: &App) -> Hsla {
     use gpui_kit::component::ActiveTheme as _;
     dotts_shell::colour::parse_colour(hex).unwrap_or(cx.theme().primary)
 }
+
+/// What a saved view can be shown by: the older apps' names for them, which
+/// a view keeps, and our own.
+pub const VIEW_ICONS: [(&str, &str); 12] = [
+    ("bookmark-outline", "bookmark"),
+    ("funnel-outline", "funnel"),
+    ("filter-outline", "list-filter"),
+    ("flash-outline", "zap"),
+    ("flame-outline", "flame"),
+    ("star-outline", "star"),
+    ("flag-outline", "flag"),
+    ("pricetag-outline", "tag"),
+    ("time-outline", "clock"),
+    ("calendar-outline", "calendar-days"),
+    ("rocket-outline", "rocket"),
+    ("sparkles-outline", "sparkles"),
+];
+
+pub fn view(name: &str) -> &'static str {
+    VIEW_ICONS.iter().find(|(known, _)| *known == name).map_or("bookmark", |(_, icon)| icon)
+}
+
+pub fn hex(colour: Hsla) -> String {
+    let [r, g, b] = { let c = Rgba::from(colour); [c.r, c.g, c.b] }.map(|part| (part.clamp(0., 1.) * 255.).round() as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}

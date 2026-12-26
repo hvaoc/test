@@ -540,3 +540,73 @@ fn a_long_section_shows_its_first_and_a_new_to_do_goes_into_it(cx: &mut TestAppC
     let sections = run.cx.update(|_, cx| ["First", "Second"].map(|title| library(cx).state().tasks.iter().find(|t| t.title == title).unwrap().heading_id.clone()));
     assert_eq!(sections, [Some(build.clone()), Some(build)]);
 }
+
+#[gpui::test]
+fn a_list_is_grouped_sorted_and_filtered(cx: &mut TestAppContext) {
+    use crate::groups::{ByDate, Filter, Grouping, Sorting};
+    let mut run = run(cx);
+    let (spot, _, ids) = run.laid_out(Display::default(), &[("b", Some(0), None), ("c", None, None), ("a", Some(3), None)]);
+    let mut shown = |run: &mut Run, display: Display| {
+        run.cx.update(|_, cx| crate::layouts::set_display(&spot, display, cx));
+        run.cx.run_until_parked();
+        let page = run.page();
+        let shown = run.cx.update(|_, cx| page.read(cx).shown_ids());
+        shown.iter().map(|id| ids.iter().position(|known| known == id).unwrap()).collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&mut run, Display { sorting: Sorting::Name, ..Default::default() }), [2, 0, 1]);
+    assert_eq!(shown(&mut run, Display { grouping: Grouping::Date, ..Default::default() }), [0, 2, 1]);
+    let filter = Filter { date: ByDate::Upcoming, ..Default::default() };
+    for layout in [Layout::List, Layout::Board] {
+        assert_eq!(shown(&mut run, Display { filter: filter.clone(), layout, ..Default::default() }), [2]);
+    }
+    assert!(run.cx.debug_bounds(Box::leak(format!("card-{}", ids[2]).into_boxed_str())).is_some());
+    assert!(run.cx.debug_bounds(Box::leak(format!("card-{}", ids[0]).into_boxed_str())).is_none());
+    assert_eq!(shown(&mut run, Display::default()), [0, 1, 2]);
+}
+
+#[gpui::test]
+fn a_calendar_begins_at_its_first_hour_and_leaves_out_weekends(cx: &mut TestAppContext) {
+    use dotts_views::calendar::Mode;
+    let mut run = run(cx);
+    let set = |run: &mut Run, set: fn(&mut crate::settings::Tally)| {
+        run.cx.update(|_, cx| dotts_shell::settings::update::<crate::settings::Tally>(cx, set));
+        run.cx.run_until_parked();
+    };
+    set(&mut run, |s| s.first_hour = 8);
+    let (_, _, ids) = run.laid_out(Display { layout: Layout::Calendar, mode: Mode::Day, ..Default::default() }, &[("a", Some(0), None)]);
+    let today = crate::settings::now().today;
+    let (from, hours) = (run.at(format!("entry-{}", ids[0])), run.at(format!("hours-{today}")));
+    // Midnight is above the first line; ten is where ten is.
+    run.drag(from.center(), point(hours.center().x, hours.top() + px(48. * 10.)));
+    assert_eq!(run.task(&ids[0]).start_minutes, Some(10 * 60));
+    set(&mut run, |s| (s.first_hour, s.show_weekends) = (0, true));
+}
+
+#[gpui::test]
+fn everything_is_deleted_and_the_examples_come_back(cx: &mut TestAppContext) {
+    let mut run = run(cx);
+    let count = |run: &mut Run| run.cx.update(|_, cx| (library(cx).state().tasks.len(), library(cx).state().projects.len()));
+    let before = count(&mut run);
+    assert!(before.0 > 0);
+    run.cx.update(|_, cx| change(cx, |l| l.delete_everything()));
+    run.cx.run_until_parked();
+    assert_eq!(count(&mut run), (0, 0));
+    run.cx.update(|_, cx| change(cx, |l| l.bring_samples_back(&crate::settings::now().today)));
+    run.cx.run_until_parked();
+    assert_eq!(count(&mut run), before);
+}
+
+#[gpui::test]
+fn it_is_drawn_larger_and_smaller(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme as _;
+    let mut run = run(cx);
+    let size = |run: &mut Run| run.cx.update(|_, cx| f32::from(cx.theme().font_size));
+    let m = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+    run.keys(&format!("{m}-="));
+    assert!((size(&mut run) - 17.6).abs() < 0.01);
+    run.keys(&format!("{m}--"));
+    run.keys(&format!("{m}--"));
+    assert!((size(&mut run) - 14.4).abs() < 0.01);
+    run.keys(&format!("{m}-0"));
+    assert_eq!(size(&mut run), 16.);
+}

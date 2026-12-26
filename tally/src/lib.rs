@@ -52,6 +52,12 @@ pub fn boot(cx: &mut App) {
     dotts_shell::workspace::bind_keys(cx);
     dotts_shell::workspace::bind_document_keys(cx);
     page::bind_keys(cx);
+    view_menu(cx);
+    if dotts_shell::app::in_background() {
+        // A window behind others is not drawn again, so what fades in for a
+        // capture would stay unseen.
+        cx.set_reduce_motion(true);
+    }
     dotts_shell::themes::lay(&dotts_shell::themes::wanted(), cx);
     book::open(cx);
 }
@@ -70,6 +76,37 @@ fn register() {
     });
 }
 
+actions!(tally, [ZoomIn, ZoomOut, ActualSize]);
+
+/// How large everything is, under View and on ⌘+, ⌘− and ⌘0.
+fn view_menu(cx: &mut App) {
+    let [larger, plus, smaller, actual] = if cfg!(target_os = "macos") { ["cmd-=", "cmd-+", "cmd--", "cmd-0"] } else { ["ctrl-=", "ctrl-+", "ctrl--", "ctrl-0"] };
+    cx.bind_keys([
+        KeyBinding::new(larger, ZoomIn, None),
+        KeyBinding::new(plus, ZoomIn, None),
+        KeyBinding::new(smaller, ZoomOut, None),
+        KeyBinding::new(actual, ActualSize, None),
+    ]);
+    cx.on_action(|_: &ZoomIn, cx| settings::zoom(Some(0.1), cx));
+    cx.on_action(|_: &ZoomOut, cx| settings::zoom(Some(-0.1), cx));
+    cx.on_action(|_: &ActualSize, cx| settings::zoom(None, cx));
+    let mut menus = dotts_shell::workspace::document_menus();
+    if let Some(view) = menus.iter_mut().find(|menu| menu.name == "View") {
+        view.items.extend([MenuItem::separator(), MenuItem::action("Zoom In", ZoomIn), MenuItem::action("Zoom Out", ZoomOut), MenuItem::action("Actual Size", ActualSize)]);
+    }
+    cx.set_menus(menus);
+}
+
+/// Draw everything as large as was chosen.
+fn draw_at_size(cx: &mut App) {
+    use gpui_kit::component::theme::Theme;
+    let size = px(16. * dotts_shell::settings::with(|s: &settings::Tally| s.zoom));
+    if Theme::global(cx).font_size != size {
+        Theme::global_mut(cx).font_size = size;
+        cx.refresh_windows();
+    }
+}
+
 pub fn run() {
     gpui_kit::application().with_assets(dotts_shell::assets::Assets).run(|cx| {
         boot(cx);
@@ -81,9 +118,24 @@ pub fn run() {
 }
 
 fn open_window(cx: &mut App) {
-    let bounds = dotts_shell::window::bounds(dotts_shell::window::DEFAULT_SIZE, cx);
+    let mut bounds = dotts_shell::window::bounds(dotts_shell::window::DEFAULT_SIZE, cx);
+    let (opens, was) = dotts_shell::settings::with(|s: &settings::Tally| (s.window, s.window_was));
+    // A capture says how large it is.
+    let opens = if dotts_shell::window::forced_size().is_some() { settings::Opens::Usual } else { opens };
+    if let (settings::Opens::Last, Some([x, y, w, h])) = (opens, was) {
+        let last = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        // Not on a display that is no longer there.
+        if cx.displays().iter().any(|display| display.bounds().intersects(&last)) {
+            bounds = last;
+        }
+    }
     cx.spawn(async move |cx| {
-        let window = cx.open_window(dotts_shell::window::options(bounds), |window, cx| {
+        let mut options = dotts_shell::window::options(bounds);
+        if opens == settings::Opens::Full {
+            options.window_bounds = Some(WindowBounds::Maximized(bounds));
+        }
+        let window = cx.open_window(options, |window, cx| {
+            draw_at_size(cx);
             let workspace = workspace(window, cx);
             cx.new(|cx| Root::new(workspace, window, cx))
         });
@@ -107,6 +159,25 @@ fn workspace(window: &mut Window, cx: &mut App) -> Entity<DocumentWorkspace> {
     // A page brought to the front has the keys, for its list to be
     // moved in: the shell leaves them with the tab that was there, or
     // takes them itself.
+    cx.observe_global::<dotts_shell::settings::SettingsGlobal>(draw_at_size).detach();
+    workspace.update(cx, |_, cx| {
+        let mut keeping: Option<gpui_kit::Task<()>> = None;
+        cx.observe_window_bounds(window, move |_, window, cx| {
+            let WindowBounds::Windowed(now) = window.window_bounds() else { return };
+            let now = [now.origin.x, now.origin.y, now.size.width, now.size.height].map(f32::from);
+            // Once it has come to rest.
+            drop(keeping.take());
+            keeping = Some(cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                cx.update(|cx| {
+                    if dotts_shell::settings::with(|s: &settings::Tally| s.window_was) != Some(now) {
+                        dotts_shell::settings::update::<settings::Tally>(cx, |s| s.window_was = Some(now));
+                    }
+                });
+            }));
+        })
+        .detach();
+    });
     let mut last = None;
     window.observe(&workspace, cx, move |workspace, window, cx| {
         let shell = workspace.read(cx);

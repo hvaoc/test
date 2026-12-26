@@ -81,17 +81,43 @@ impl Library {
     /// did become one when they are synced.
     pub fn add_samples(&mut self, today: &str) -> Result<()> {
         let sample = sample::build(today, now());
+        self.put_samples(sample, true)
+    }
+
+    /// The example to-dos asked for: as they were at first, whatever was
+    /// done to them since, here or elsewhere.
+    pub fn bring_samples_back(&mut self, today: &str) -> Result<()> {
+        self.put_samples(sample::build(today, now()), false)
+    }
+
+    fn put_samples(&mut self, sample: sample::Sample, at_first: bool) -> Result<()> {
         // Older than anything anyone does, so that no device's examples ever
         // take the place of what was made of them on another.
-        self.store.long_ago(|store| {
+        let put = |store: &mut Store| -> Result<()> {
             store.put_all(&sample.state.areas)?;
             store.put_all(&sample.state.projects)?;
             store.put_all(&sample.state.headings)?;
             store.put_all(&sample.state.tasks)?;
             sample.state.tags.iter().try_for_each(|tag| store.set_tag(tag, true).map(|_| ()))
-        })?;
+        };
+        if at_first { self.store.long_ago(put)? } else { put(&mut self.store)? }
         for (task, note) in &sample.notes {
             self.store.set_note(task, note)?;
+        }
+        self.reload()
+    }
+
+    /// All there is, for good, here and wherever it is synced to.
+    pub fn delete_everything(&mut self) -> Result<()> {
+        let state = self.shared();
+        fn ids<E: Entity>(list: &[E]) -> Vec<&str> {
+            list.iter().map(Entity::id).collect()
+        }
+        for (kind, ids) in [(Task::KIND, ids(&state.tasks)), (Heading::KIND, ids(&state.headings)), (Project::KIND, ids(&state.projects)), (Area::KIND, ids(&state.areas)), (CustomView::KIND, ids(&state.views))] {
+            self.store.delete(kind, &ids)?;
+        }
+        for tag in &state.tags {
+            self.store.set_tag(tag, false)?;
         }
         self.reload()
     }

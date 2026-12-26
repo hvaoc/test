@@ -426,11 +426,15 @@ type Shared = (&'static str, fn(&Tally) -> Value, fn(&mut Tally, &Value));
 
 /// The settings that are a person's on all their devices, as the older apps
 /// name them.
-const SHARED: [Shared; 5] = [
+const SHARED: [Shared; 9] = [
     ("showCompleted", |s| s.show_completed.into(), |s, on| s.show_completed = on.as_bool().unwrap_or(s.show_completed)),
     ("keepCompletedInPlace", |s| s.keep_completed_in_place.into(), |s, on| s.keep_completed_in_place = on.as_bool().unwrap_or(s.keep_completed_in_place)),
     ("centeredContent", |s| s.centered_content.into(), |s, on| s.centered_content = on.as_bool().unwrap_or(s.centered_content)),
     ("partialExpandCount", |s| s.section_count.into(), |s, n| s.section_count = n.as_f64().map_or(s.section_count, |n| n.clamp(1., 100.) as u32)),
+    ("dayStartHour", |s| s.first_hour.into(), |s, n| s.first_hour = n.as_f64().map_or(s.first_hour, |n| n.clamp(0., 12.) as u32)),
+    ("showWeekends", |s| s.show_weekends.into(), |s, on| s.show_weekends = on.as_bool().unwrap_or(s.show_weekends)),
+    ("dateFormat", |s| s.date_format.clone().into(), |s, name| s.date_format = name.as_str().unwrap_or(&s.date_format).into()),
+    ("timezone", |s| s.time_zone.clone().into(), |s, name| s.time_zone = name.as_str().unwrap_or(&s.time_zone).into()),
     ("smartListOrder", |s| s.middle().map(SmartList::key).to_vec().into(), |s, ids| {
         if let Some(ids) = ids.as_array() {
             s.list_order = ids.iter().filter_map(|id| id.as_str().map(Into::into)).collect();

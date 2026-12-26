@@ -2,6 +2,7 @@
 //! dialogs that ask for a name or for a yes.
 
 use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::color_picker::{ColorPicker, ColorPickerState};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::*;
@@ -154,6 +155,29 @@ pub fn ask_words(title: &'static str, about: &'static str, now: &str, or_none: b
     input.update(cx, |input, cx| {
         input.focus(window, cx);
         input.select_all(window, cx);
+    });
+}
+
+/// The first sign of `words`: an emoji is often several characters.
+pub fn one_sign(words: &str) -> String {
+    use unicode_segmentation::UnicodeSegmentation as _;
+    words.graphemes(true).next().unwrap_or_default().into()
+}
+
+/// Ask for any colour at all, as `#rrggbb`.
+pub fn ask_colour(now: &str, done: impl Fn(String, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+    let start = looks::colour(now, cx);
+    let state = cx.new(|cx| ColorPickerState::new(window, cx).default_value(start));
+    let featured: Vec<Hsla> = looks::COLOURS.iter().map(|(_, hex)| looks::colour(hex, cx)).collect();
+    let done = std::rc::Rc::new(done);
+    dotts_shell::wake::open_dialog(window, cx, move |dialog, _, _| {
+        let (state, done) = (state.clone(), done.clone());
+        dialog.title("Colour").w(px(320.)).child(ColorPicker::new(&state).featured_colors(featured.clone()).label("Choose a colour")).footer(dotts_shell::wake::ok_cancel_footer("Save")).on_ok(move |_, _, cx| {
+            if let Some(colour) = state.read(cx).value() {
+                done(looks::hex(colour), cx);
+            }
+            true
+        })
     });
 }
 

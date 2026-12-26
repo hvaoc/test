@@ -1,6 +1,7 @@
 //! The dialog a saved view is made and changed in: its name and colour, and
 //! what a to-do must be to show in it.
 
+use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::calendar::Date;
 use gpui_kit::component::date_picker::{DatePicker, DatePickerEvent, DatePickerState, DateTime};
@@ -32,9 +33,11 @@ pub struct Builder {
     name: Entity<InputState>,
     text: Entity<InputState>,
     colour: String,
+    icon: String,
+    any: Entity<ColorPickerState>,
     query: Query,
     lines: Vec<Line>,
-    _heard: Subscription,
+    _heard: [Subscription; 2],
 }
 
 const LENGTHS: [u32; 10] = [5, 10, 15, 30, 45, 60, 90, 120, 180, 240];
@@ -93,7 +96,14 @@ pub fn open(view: Option<&str>, window: &mut Window, cx: &mut App) {
 impl Builder {
     fn new(view: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let known = view.and_then(|id| library(cx).view(id)).cloned();
-        let (name, colour, query) = known.map_or_else(|| (String::new(), looks::COLOURS[0].1.to_string(), Query::default()), |v| (v.name, v.color, v.query));
+        let (name, colour, icon, query) = known.map_or_else(|| (String::new(), looks::COLOURS[0].1.to_string(), looks::VIEW_ICONS[0].0.to_string(), Query::default()), |v| (v.name, v.color, v.icon, v.query));
+        let start = looks::colour(&colour, cx);
+        let any = cx.new(|cx| ColorPickerState::new(window, cx).default_value(start));
+        let picked = cx.subscribe(&any, |this: &mut Self, _, event: &ColorPickerEvent, cx| {
+            let ColorPickerEvent::Change(Some(colour)) = event else { return };
+            this.colour = looks::hex(*colour);
+            cx.notify();
+        });
         let words = query.text.clone();
         let text = cx.new(|cx| InputState::new(window, cx).default_value(words).placeholder("Any words"));
         let heard = cx.subscribe(&text, |this: &mut Self, text, event: &InputEvent, cx| {
@@ -103,7 +113,7 @@ impl Builder {
             }
         });
         let conditions = query.conditions.clone();
-        let mut builder = Builder { view: view.map(Into::into), name: cx.new(|cx| InputState::new(window, cx).default_value(name).placeholder("Name")), text, colour, query, lines: Vec::new(), _heard: heard };
+        let mut builder = Builder { view: view.map(Into::into), name: cx.new(|cx| InputState::new(window, cx).default_value(name).placeholder("Name")), text, colour, icon, any, query, lines: Vec::new(), _heard: [heard, picked] };
         for condition in conditions {
             let line = builder.line(condition, window, cx);
             builder.lines.push(line);
@@ -160,15 +170,15 @@ impl Builder {
 
     fn save(this: &Entity<Self>, window: &mut Window, cx: &mut App) -> bool {
         let builder = this.read(cx);
-        let (name, colour, query, view) = (builder.name.read(cx).value().trim().to_string(), builder.colour.clone(), builder.asked(), builder.view.clone());
+        let (name, colour, icon, query, view) = (builder.name.read(cx).value().trim().to_string(), builder.colour.clone(), builder.icon.clone(), builder.asked(), builder.view.clone());
         if name.is_empty() {
             builder.name.clone().update(cx, |name, cx| name.focus(window, cx));
             return false;
         }
         match view {
-            Some(id) => change(cx, |l| l.edit_view(&id, |v| (v.name, v.color, v.query) = (name, colour, query))).is_some(),
+            Some(id) => change(cx, |l| l.edit_view(&id, |v| (v.name, v.color, v.icon, v.query) = (name, colour, icon, query))).is_some(),
             None => {
-                let Some(id) = change(cx, |l| l.add_view(&name, "", &colour, query)) else { return false };
+                let Some(id) = change(cx, |l| l.add_view(&name, &icon, &colour, query)) else { return false };
                 crate::show(&Spot::View(id), false, window, cx);
                 true
             }
@@ -295,6 +305,13 @@ impl Render for Builder {
                 let on = self.colour == *hex;
                 div().id(*name).size(px(20.)).rounded_full().border_2().border_color(if on { theme.foreground } else { gpui_kit::transparent_black() }).p(px(2.)).cursor_pointer().child(div().size_full().rounded_full().bg(looks::colour(hex, cx))).on_click(cx.listener(move |this, _, _, cx| {
                     this.colour = hex.to_string();
+                    cx.notify();
+                }))
+            })).child(ColorPicker::new(&self.any).xsmall().accessibility_label("Another colour"))))
+            .child(h_flex().child(label("Icon")).child(h_flex().gap_1().flex_wrap().children(looks::VIEW_ICONS.iter().map(|(name, icon)| {
+                let on = looks::view(&self.icon) == *icon;
+                Button::new(*name).ghost().small().selected(on).icon(Icon::new(FileIcon(icon)).when(on, |icon| icon.text_color(looks::colour(&self.colour, cx)))).on_click(cx.listener(move |this, _, _, cx| {
+                    this.icon = name.to_string();
                     cx.notify();
                 }))
             }))))

@@ -23,12 +23,18 @@ pub fn lays_out(spot: &Spot) -> bool {
     !matches!(spot, Spot::List(_))
 }
 
+/// What was chosen for `spot`, as it was.
+pub fn chosen(settings: &settings::Tally, spot: &Spot) -> Display {
+    settings.displays.get(spot.path().to_string_lossy().as_ref()).cloned().unwrap_or_default()
+}
+
+/// What `spot` is laid out by.
 pub fn display(spot: &Spot) -> Display {
+    let mut chosen = dotts_shell::settings::with(|s: &settings::Tally| chosen(s, spot));
     if !lays_out(spot) {
-        return Display::default();
+        chosen.layout = Layout::List;
+        return chosen;
     }
-    let path = spot.path().to_string_lossy().to_string();
-    let chosen = dotts_shell::settings::with(|s: &settings::Tally| s.displays.get(&path).copied()).unwrap_or_default();
     // Only a project has sections.
     let grouping = if chosen.grouping == Grouping::Section && !matches!(spot, Spot::Project(_)) { Grouping::Date } else { chosen.grouping };
     Display { grouping, ..chosen }
@@ -90,7 +96,7 @@ impl Shown {
                 (Shown::Board(view), Some(heard))
             }
             Layout::Calendar => {
-                let view = cx.new(|cx| CalendarView::new((today, now.minutes), cx).menu(|id, menu, window, cx| menus::task(menu, id, window, cx)));
+                let view = cx.new(|cx| CalendarView::new((today, now.minutes), cx).menu(|id, menu, window, cx| menus::task(menu, id, window, cx)).day_named(|day| settings::day_title(&day.to_string())));
                 let heard = cx.subscribe_in(&view, window, move |_, _, event: &CalendarEvent, window, cx| match event {
                     CalendarEvent::Open(id) => cx.emit(Chosen(id.to_string())),
                     CalendarEvent::Moved { id, day, start } => {
@@ -136,12 +142,13 @@ impl Shown {
     pub fn fill(&self, spot: &Spot, now: &Now, cx: &mut App) {
         let display = display(spot);
         let library = library(cx);
-        let tasks = held(spot, library, now);
+        let mut tasks = held(spot, library, now);
+        tasks.retain(|t| display.filter.keeps(t, now));
         match self {
             Shown::List => {}
             Shown::Board(view) => {
                 let headings = if let Spot::Project(id) = spot { library.headings(id) } else { Vec::new() };
-                let columns = groups::groups(&tasks, display, &headings, now)
+                let columns = groups::groups(&tasks, &display, &headings, now)
                     .into_iter()
                     .map(|group| Column { id: group.id.into(), title: group.title.into(), colour: group.priority.map(looks::priority), cards: group.tasks.into_iter().map(|t| item(t, library, now, cx)).collect() })
                     .collect();
@@ -160,16 +167,18 @@ impl Shown {
                         Entry { item: item(t, library, now, cx), day, start: t.start_minutes.filter(|_| day.is_some()), length: t.duration_minutes }
                     })
                     .collect();
+                let settings = settings::current();
                 let moment = (date(&now.today).unwrap_or_default(), now.minutes);
                 view.update(cx, |view, cx| {
                     view.set_now(moment, cx);
+                    view.set_days(settings.show_weekends, settings.first_hour, cx);
                     view.set_entries(entries, cx);
                 });
             }
             Shown::Timeline(view) => {
                 let headings = if let Spot::Project(id) = spot { library.headings(id) } else { Vec::new() };
                 let grouping = if headings.is_empty() { Grouping::None } else { Grouping::Section };
-                let groups: Vec<Rows> = groups::groups(&tasks, Display { grouping, ..Display::default() }, &headings, now)
+                let groups: Vec<Rows> = groups::groups(&tasks, &Display { grouping, ..Display::default() }, &headings, now)
                     .into_iter()
                     .filter(|group| !group.tasks.is_empty())
                     .map(|group| Rows {

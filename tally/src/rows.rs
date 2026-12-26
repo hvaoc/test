@@ -8,6 +8,7 @@ use tally_core::dates::{self, Now};
 use tally_core::lists::{self, SmartList, by_order};
 use tally_core::model::{State, Task, when};
 
+use crate::groups::{self, Grouping};
 use crate::settings::Tally;
 use crate::spot::Spot;
 
@@ -47,7 +48,7 @@ pub fn rows(spot: &Spot, library: &Library, settings: &Tally, now: &Now, opened:
     }
     children.values_mut().for_each(|parts| parts.sort_by(|a, b| by_order(a, b)));
     let mut rows = Vec::new();
-    for (section, tasks) in parts(spot, library, settings, now) {
+    for (section, tasks) in arranged(spot, library, settings, now) {
         let folded = section.as_ref().is_some_and(|s| s.folded);
         let long = section.as_ref().and_then(|s| s.heading.clone()).filter(|_| tasks.len() > settings.section_count.max(1) as usize);
         rows.extend(section.map(Row::Section));
@@ -71,6 +72,30 @@ fn push(task: &Task, depth: usize, children: &HashMap<&str, Vec<&Task>>, opened:
     if folded == Some(false) && depth < 32 {
         parts.into_iter().flatten().for_each(|part| push(part, depth + 1, children, opened, rows));
     }
+}
+
+/// The list's own sections, or those asked for, with what the filter keeps.
+fn arranged<'a>(spot: &Spot, library: &'a Library, settings: &Tally, now: &Now) -> Vec<Part<'a>> {
+    let display = crate::layouts::chosen(settings, spot);
+    let mut parts = parts(spot, library, settings, now);
+    if display.filter.is_on() {
+        parts.iter_mut().for_each(|(_, tasks)| tasks.retain(|t| display.filter.keeps(t, now)));
+        parts.retain(|(_, tasks)| !tasks.is_empty());
+    }
+    if display.plain() {
+        return parts;
+    }
+    if display.grouping == Grouping::Section {
+        parts.iter_mut().for_each(|(_, tasks)| tasks.sort_by(|a, b| groups::compare(a, b, display.sorting, now)));
+    } else {
+        let tasks: Vec<&Task> = parts.into_iter().flat_map(|(_, tasks)| tasks).collect();
+        let bare = display.grouping == Grouping::None;
+        parts = groups::groups(&tasks, &display, &[], now).into_iter().filter(|group| !group.tasks.is_empty()).map(|group| ((!bare).then(|| Section { title: group.title, ..Section::default() }), group.tasks)).collect();
+    }
+    if !settings.keep_completed_in_place {
+        parts.iter_mut().for_each(|(_, tasks)| tasks.sort_by_key(|t| !t.is_open()));
+    }
+    parts
 }
 
 fn parts<'a>(spot: &Spot, library: &'a Library, settings: &Tally, now: &Now) -> Vec<Part<'a>> {

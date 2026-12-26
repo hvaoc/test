@@ -253,11 +253,22 @@ impl Render for Lists {
                 .children(inside(Some(&area.id)))
                 .context_menu(move |menu, _, _| {
                     let (add, rename, delete) = (id.clone(), id.clone(), id.clone());
+                    let (sign, paint) = (id.clone(), id.clone());
                     menu.item(menus::item("New Project", "plus", move |window, cx| new_project(Some(add.clone()), window, cx)))
                         .item(menus::item("Rename", "pencil", move |window, cx| {
                             let id = rename.clone();
                             let name = book::library(cx).area(&id).map(|a| a.name.clone()).unwrap_or_default();
                             menus::ask_name("Rename Area", &name, move |name, _, cx| _ = change(cx, |l| l.edit_area(&id, |a| a.name = name)), window, cx);
+                        }))
+                        .item(menus::item("Emoji…", "smile", move |window, cx| {
+                            let id = sign.clone();
+                            let now = book::library(cx).area(&id).map(|a| a.emoji.clone()).unwrap_or_default();
+                            menus::ask_words("Area Emoji", "One emoji, or nothing", &now, true, move |sign, _, cx| _ = change(cx, |l| l.edit_area(&id, |a| a.emoji = menus::one_sign(&sign))), window, cx);
+                        }))
+                        .item(menus::item("Colour…", "palette", move |window, cx| {
+                            let id = paint.clone();
+                            let now = book::library(cx).area(&id).map(|a| a.color.clone()).unwrap_or_default();
+                            menus::ask_colour(&now, move |hex, cx| _ = change(cx, |l| l.edit_area(&id, |a| a.color = hex)), window, cx);
                         }))
                         .item(menus::item("Delete Area", "trash", move |window, cx| delete_area(&delete, window, cx)))
                 })
@@ -265,7 +276,7 @@ impl Render for Lists {
         let filed = SidebarMenu::new().children(inside(None)).children(areas);
         let views = SidebarMenu::new().children(state.views.iter().map(|view| {
             let id = view.id.clone();
-            row(Spot::View(view.id.clone()), view.name.clone(), icon("bookmark", looks::colour(&view.color, cx)), front)
+            row(Spot::View(view.id.clone()), view.name.clone(), icon(looks::view(&view.icon), looks::colour(&view.color, cx)), front)
                 .context_menu(move |menu, _, _| {
                     menus::view(menu, &id)
                 })

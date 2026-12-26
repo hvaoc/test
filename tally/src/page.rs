@@ -25,7 +25,7 @@ use tally_core::model::{Status, Task, when};
 use crate::book::{self, change, library};
 use crate::details::{DETAILS, Details};
 use crate::drops::{self, Landing};
-use crate::groups::{Display, Grouping, Layout, Sorting};
+use crate::groups::{ByDate, ByPriority, Display, Filter, Grouping, Layout, Sorting};
 use crate::layouts::{self, Chosen, Shown};
 use crate::rows::{Row, Section, rows};
 use crate::spot::Spot;
@@ -326,10 +326,10 @@ impl Page {
             }
             Spot::Project(id) => library.project(id).map(|p| (if p.emoji.is_empty() { p.name.clone() } else { format!("{} {}", p.emoji, p.name) }, "hash", looks::colour(&p.color, cx))).unwrap_or_default(),
             Spot::Area(id) => library.area(id).map(|a| (if a.emoji.is_empty() { a.name.clone() } else { format!("{} {}", a.emoji, a.name) }, "box", looks::colour(&a.color, cx))).unwrap_or_default(),
-            Spot::View(id) => library.view(id).map(|v| (v.name.clone(), "bookmark", looks::colour(&v.color, cx))).unwrap_or_default(),
+            Spot::View(id) => library.view(id).map(|v| (v.name.clone(), looks::view(&v.icon), looks::colour(&v.color, cx))).unwrap_or_default(),
         };
         let about = match &self.spot {
-            Spot::List(SmartList::Today) => dates::long(&self.now.today),
+            Spot::List(SmartList::Today) => settings::day_title(&self.now.today),
             Spot::Project(id) => library.project(id).map(|p| p.notes.clone()).unwrap_or_default(),
             Spot::View(id) => library.view(id).map(|v| v.query.describe()).unwrap_or_default(),
             _ => String::new(),
@@ -358,7 +358,7 @@ impl Page {
                             menus::confirm("Empty the Trash?", "Every to-do in it is deleted for good. This can’t be undone.", "Empty Trash", |_, cx| _ = change(cx, |l| l.empty_trash()), window, cx);
                         }))
                     })
-                    .when(layouts::lays_out(&self.spot), |this| this.child(display_menu(self.spot.clone())))
+                    .when(!matches!(self.spot, Spot::List(SmartList::Logbook | SmartList::Trash)), |this| this.child(display_menu(self.spot.clone(), cx)))
                     .when_some(if let Spot::Project(id) = &self.spot { Some(id.clone()) } else { None }, |this, id| this.child(project_menu(id)))
                     .when_some(if let Spot::View(id) = &self.spot { Some(id.clone()) } else { None }, |this, id| {
                         this.child(Button::new("view-menu").ghost().small().icon(Icon::new(FileIcon("ellipsis"))).tooltip("View").dropdown_menu(move |menu, _, _| menus::view(menu, &id)))
@@ -553,7 +553,7 @@ impl Page {
     fn drag_over(&mut self, event: &DragMoveEvent<Held>, cx: &mut Context<Self>) {
         let held = event.drag(cx).clone();
         let at = event.event.position;
-        if held.of != cx.entity_id() || !drops::by_hand(&self.spot) {
+        if held.of != cx.entity_id() || !drops::by_hand(&self.spot) || !layouts::display(&self.spot).plain() {
             return;
         }
         let landing = event.bounds.contains(&at).then(|| {
@@ -601,43 +601,103 @@ fn icon_of(layout: Layout) -> &'static str {
 }
 
 /// How the list is laid out, and for a board how it is grouped and sorted.
-fn display_menu(spot: Spot) -> impl IntoElement {
-    let now = layouts::display(&spot);
-    Button::new("display").ghost().small().icon(Icon::new(FileIcon(icon_of(now.layout)))).label(now.layout.label()).tooltip("Layout").dropdown_menu(move |mut menu, window, cx| {
-        fn choice(spot: &Spot, label: &'static str, on: bool, display: Display) -> PopupMenuItem {
+fn display_menu(spot: Spot, cx: &App) -> impl IntoElement + use<> {
+    let (now, lays_out) = (layouts::display(&spot), layouts::lays_out(&spot));
+    // As chosen: a list that has no sections of a project's has its own.
+    let grouped = kept::with(|s: &settings::Tally| layouts::chosen(s, &spot).grouping);
+    let filtered = now.filter.is_on();
+    let name = if lays_out { now.layout.label() } else { "Display" };
+    let tags = library(cx).state().tags.clone();
+    let label = if filtered { format!("{name} · Filtered") } else { name.to_string() };
+    Button::new("display").ghost().small().icon(Icon::new(FileIcon(if filtered { "list-filter" } else { icon_of(now.layout) }))).label(label).tooltip("How it is shown").dropdown_menu(move |mut menu, window, cx| {
+        fn choice(spot: &Spot, label: impl Into<SharedString>, on: bool, display: Display) -> PopupMenuItem {
             let spot = spot.clone();
-            PopupMenuItem::new(label).checked(on).on_click(move |_, _, cx| layouts::set_display(&spot, display, cx))
+            PopupMenuItem::new(label).checked(on).on_click(move |_, _, cx| layouts::set_display(&spot, display.clone(), cx))
         }
-        for &layout in Layout::ALL {
-            menu = menu.item(choice(&spot, layout.label(), layout == now.layout, Display { layout, ..now }).icon(Icon::new(FileIcon(icon_of(layout)))));
+        // The grouping is kept as it was chosen, whatever the layout makes of it.
+        let now = Display { grouping: grouped, ..now.clone() };
+        if lays_out {
+            for &layout in Layout::ALL {
+                menu = menu.item(choice(&spot, layout.label(), layout == now.layout, Display { layout, ..now.clone() }).icon(Icon::new(FileIcon(icon_of(layout)))));
+            }
+            menu = menu.separator();
         }
-        if now.layout != Layout::Board {
-            return menu;
+        if matches!(now.layout, Layout::List | Layout::Board) {
+            let (spots, displays) = ([spot.clone(), spot.clone()], [now.clone(), now.clone()]);
+            let ([for_group, for_sort], [group, sort]) = (spots, displays);
+            menu = menu
+                .submenu("Group by", window, cx, move |menu, _, _| {
+                    let (sections, board) = (matches!(for_group, Spot::Project(_)), group.layout == Layout::Board);
+                    Grouping::ALL.iter().filter(|g| sections || !board || **g != Grouping::Section).fold(menu, |menu, &grouping| {
+                        let own = grouping == Grouping::Section && !sections;
+                        // A board of a list with no sections is by date unless told.
+                        let on = grouping == if board && !sections && group.grouping == Grouping::Section { Grouping::Date } else { group.grouping };
+                        menu.item(choice(&for_group, if own { "As the list is" } else { grouping.label() }, on, Display { grouping, ..group.clone() }))
+                    })
+                })
+                .submenu("Sort by", window, cx, move |menu, _, _| {
+                    Sorting::ALL.iter().fold(menu, |menu, &sorting| {
+                        let own = sorting == Sorting::Manual && !drops::by_hand(&for_sort);
+                        menu.item(choice(&for_sort, if own { "As the list is" } else { sorting.label() }, sorting == sort.sorting, Display { sorting, ..sort.clone() }))
+                    })
+                })
+                .separator();
         }
-        let (grouped, sorted) = (spot.clone(), spot.clone());
-        menu.separator()
-            .submenu("Group by", window, cx, move |menu, _, _| {
-                let sections = matches!(grouped, Spot::Project(_));
-                Grouping::ALL.iter().filter(|g| sections || **g != Grouping::Section).fold(menu, |menu, &grouping| menu.item(choice(&grouped, grouping.label(), grouping == now.grouping, Display { grouping, ..now })))
-            })
-            .submenu("Sort by", window, cx, move |menu, _, _| Sorting::ALL.iter().fold(menu, |menu, &sorting| menu.item(choice(&sorted, sorting.label(), sorting == now.sorting, Display { sorting, ..now }))))
+        let ([by_date, by_priority, by_tag], [date, priority, tag]) = ([spot.clone(), spot.clone(), spot.clone()], [now.clone(), now.clone(), now.clone()]);
+        let with = |display: &Display, set: &dyn Fn(&mut Filter)| {
+            let mut display = display.clone();
+            set(&mut display.filter);
+            display
+        };
+        let tags = tags.clone();
+        menu = menu
+            .submenu("Only dated", window, cx, move |menu, _, _| ByDate::ALL.iter().fold(menu, |menu, &to| menu.item(choice(&by_date, to.label(), to == date.filter.date, with(&date, &|f| f.date = to)))))
+            .submenu("Only priority", window, cx, move |menu, _, _| ByPriority::ALL.iter().fold(menu, |menu, &to| menu.item(choice(&by_priority, to.label(), to == priority.filter.priority, with(&priority, &|f| f.priority = to)))))
+            .submenu("Only tagged", window, cx, move |menu, _, _| {
+                let all = menu.scrollable(true).max_h(px(360.)).item(choice(&by_tag, "All", tag.filter.tag.is_none(), with(&tag, &|f| f.tag = None)));
+                tags.iter().fold(all, |menu, name| menu.item(choice(&by_tag, name.clone(), tag.filter.tag.as_ref() == Some(name), with(&tag, &|f| f.tag = Some(name.clone())))))
+            });
+        if now.filter.is_on() {
+            menu = menu.item(choice(&spot, "Show all", false, Display { filter: Filter::default(), ..now.clone() }));
+        }
+        if matches!(spot, Spot::Project(_)) {
+            let on = settings::current().show_completed;
+            menu = menu.separator().item(PopupMenuItem::new("Finished to-dos").checked(on).on_click(move |_, _, cx| kept::update::<settings::Tally>(cx, |s| s.show_completed = !on)));
+        }
+        menu
     })
 }
 
 fn project_menu(id: String) -> impl IntoElement {
     Button::new("project-menu").ghost().small().icon(Icon::new(FileIcon("ellipsis"))).tooltip("Project").dropdown_menu(move |menu, window, cx| {
         let (section, rename, delete, paint) = (id.clone(), id.clone(), id.clone(), id.clone());
+        let (sign, describe) = (id.clone(), id.clone());
         menu.item(menus::item("New Section", "plus", move |window, cx| {
             let id = section.clone();
             menus::ask_name("New Section", "", move |name, _, cx| _ = change(cx, |l| l.add_heading(&id, &name)), window, cx);
         }))
         .submenu("Colour", window, cx, move |menu, _, cx| {
             let now = library(cx).project(&paint).map(|p| p.color.clone()).unwrap_or_default();
-            looks::COLOURS.iter().fold(menu, |menu, (name, hex)| {
+            let (other, was) = (paint.clone(), now.clone());
+            let menu = looks::COLOURS.iter().fold(menu, |menu, (name, hex)| {
                 let id = paint.clone();
                 menu.item(PopupMenuItem::new(*name).icon(Icon::new(FileIcon("hash")).text_color(looks::colour(hex, cx))).checked(now == *hex).on_click(move |_, _, cx| _ = change(cx, |l| l.edit_project(&id, |p| p.color = hex.to_string()))))
-            })
+            });
+            menu.separator().item(menus::item("Another…", "palette", move |window, cx| {
+                let id = other.clone();
+                menus::ask_colour(&was, move |hex, cx| _ = change(cx, |l| l.edit_project(&id, |p| p.color = hex)), window, cx);
+            }))
         })
+        .item(menus::item("Emoji…", "smile", move |window, cx| {
+            let id = sign.clone();
+            let now = library(cx).project(&id).map(|p| p.emoji.clone()).unwrap_or_default();
+            menus::ask_words("Project Emoji", "One emoji, or nothing", &now, true, move |sign, _, cx| _ = change(cx, |l| l.edit_project(&id, |p| p.emoji = menus::one_sign(&sign))), window, cx);
+        }))
+        .item(menus::item("Description…", "text-align-start", move |window, cx| {
+            let id = describe.clone();
+            let now = library(cx).project(&id).map(|p| p.notes.clone()).unwrap_or_default();
+            menus::ask_words("Description", "What this project is for", &now, true, move |words, _, cx| _ = change(cx, |l| l.edit_project(&id, |p| p.notes = words)), window, cx);
+        }))
         .item(menus::item("Rename", "pencil", move |window, cx| crate::lists::rename_project(&rename, window, cx)))
         .separator()
         .item(menus::item("Delete Project", "trash", move |window, cx| crate::lists::delete_project(&delete, window, cx)))
@@ -734,6 +794,12 @@ impl Render for Page {
                     this.pt_2().child(laid)
                 } else if gone {
                     this.child(Empty::new().child(EmptyHeader::new().title(EmptyTitle::new().child("Not here any more")).description(EmptyDescription::new().child("It was deleted, or is in another workspace."))))
+                } else if self.rows.is_empty() && layouts::display(&self.spot).filter.is_on() {
+                    let spot = self.spot.clone();
+                    this.child(Empty::new().child(EmptyHeader::new().title(EmptyTitle::new().child("Nothing like that here")).description(EmptyDescription::new().child("A filter hides what is in this list."))).child(Button::new("show-all").outline().small().label("Show all").on_click(move |_, _, cx| {
+                        let now = kept::with(|s: &settings::Tally| layouts::chosen(s, &spot));
+                        layouts::set_display(&spot, Display { filter: Filter::default(), ..now }, cx);
+                    })))
                 } else if self.rows.is_empty() {
                     this.child(Empty::new().child(EmptyHeader::new().title(EmptyTitle::new().child("Nothing here")).description(EmptyDescription::new().child(empty(&self.spot)))))
                 } else {

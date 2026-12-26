@@ -9,7 +9,7 @@ use tally_core::lists::by_order;
 use tally_core::model::{Heading, Priority, Task, when};
 
 /// How one list is laid out.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Display {
     pub layout: Layout,
@@ -18,6 +18,48 @@ pub struct Display {
     /// How a calendar and a timeline were left.
     pub mode: dotts_views::calendar::Mode,
     pub zoom: dotts_views::timeline::Zoom,
+    pub filter: Filter,
+}
+
+impl Display {
+    /// Whether a list is in its own sections and the person's own order.
+    pub fn plain(&self) -> bool {
+        self.grouping == Grouping::Section && self.sorting == Sorting::Manual
+    }
+}
+
+/// The to-dos of a list that are shown. A new one shows them all.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Filter {
+    pub date: ByDate,
+    pub priority: ByPriority,
+    pub tag: Option<String>,
+}
+
+impl Filter {
+    pub fn is_on(&self) -> bool {
+        *self != Filter::default()
+    }
+
+    pub fn keeps(&self, task: &Task, now: &Now) -> bool {
+        let day = planned(task, now);
+        let date = match self.date {
+            ByDate::All => true,
+            ByDate::Overdue => task.is_open() && [day, task.deadline.as_deref()].into_iter().flatten().any(|day| now.is_past(day)),
+            ByDate::Today => day.is_some_and(|day| now.is_today(day)),
+            ByDate::Upcoming => day.is_some_and(|day| now.is_future(day)),
+            ByDate::None => day.is_none(),
+        };
+        let priority = match self.priority {
+            ByPriority::All => true,
+            ByPriority::High => task.priority == Some(Priority::High),
+            ByPriority::Medium => task.priority == Some(Priority::Medium),
+            ByPriority::Low => task.priority == Some(Priority::Low),
+            ByPriority::None => task.priority.is_none(),
+        };
+        date && priority && self.tag.as_ref().is_none_or(|tag| task.tags.contains(tag))
+    }
 }
 
 macro_rules! choices {
@@ -33,6 +75,8 @@ macro_rules! choices {
 }
 choices!(Layout { List "List", Board "Board", Calendar "Calendar", Timeline "Timeline" });
 choices!(Grouping { Section "Section", Priority "Priority", Date "Date", Deadline "Deadline", Tag "Tag", None "None" });
+choices!(ByDate { All "All", Overdue "Overdue", Today "Today", Upcoming "Upcoming", None "No date" });
+choices!(ByPriority { All "All", High "High", Medium "Medium", Low "Low", None "No priority" });
 choices!(Sorting { Manual "By hand", Name "Name", Priority "Priority", Date "Date" });
 
 #[derive(Debug, PartialEq)]
@@ -72,7 +116,7 @@ fn day_group(day: Option<&str>, now: &Now) -> &'static str {
 
 /// `tasks` in columns. Every one is in a column, and with tags in as many as
 /// it has.
-pub fn groups<'a>(tasks: &[&'a Task], display: Display, headings: &[&Heading], now: &Now) -> Vec<Group<'a>> {
+pub fn groups<'a>(tasks: &[&'a Task], display: &Display, headings: &[&Heading], now: &Now) -> Vec<Group<'a>> {
     let group = |id: String, title: &str, holds: &dyn Fn(&Task) -> bool| Group { id, title: title.into(), priority: None, tasks: tasks.iter().copied().filter(|t| holds(t)).collect() };
     let mut groups = match display.grouping {
         Grouping::None => vec![group("all".into(), "All", &|_| true)],
@@ -106,7 +150,7 @@ pub fn groups<'a>(tasks: &[&'a Task], display: Display, headings: &[&Heading], n
     groups
 }
 
-fn compare(a: &Task, b: &Task, sorting: Sorting, now: &Now) -> Ordering {
+pub fn compare(a: &Task, b: &Task, sorting: Sorting, now: &Now) -> Ordering {
     let rank = |t: &Task| t.priority.map_or(9, |p| p as u8);
     // Those with none come last.
     let day = |t: &Task| t.deadline.as_deref().or(planned(t, now)).unwrap_or("~").to_string();
@@ -163,6 +207,16 @@ mod tests {
     }
 
     #[test]
+    fn a_filter_keeps_what_is_all_it_asks() {
+        let task = Task { when: Some("today".into()), priority: Some(Priority::High), tags: vec!["a".into()], deadline: Some("2026-12-20".into()), ..Task::default() };
+        let keeps = |date, priority, tag: Option<&str>| Filter { date, priority, tag: tag.map(Into::into) }.keeps(&task, &now());
+        assert!(!Filter::default().is_on() && keeps(ByDate::All, ByPriority::All, None));
+        assert!(keeps(ByDate::Today, ByPriority::High, Some("a")) && keeps(ByDate::Overdue, ByPriority::All, None));
+        assert!(!keeps(ByDate::Upcoming, ByPriority::High, None) && !keeps(ByDate::Today, ByPriority::Low, None) && !keeps(ByDate::Today, ByPriority::High, Some("b")));
+        assert!(!keeps(ByDate::None, ByPriority::All, None));
+    }
+
+    #[test]
     fn what_is_put_in_a_column_is_then_in_it() {
         let headings = [Heading { id: "h1".into(), title: "Design".into(), ..Default::default() }];
         let headings: Vec<&Heading> = headings.iter().collect();
@@ -170,11 +224,11 @@ mod tests {
             let display = Display { grouping, ..Default::default() };
             // One of each tag, so that there are columns for them.
             let seed = Task { id: "seed".into(), tags: vec!["Home".into(), "Work".into()], ..Default::default() };
-            let ids: Vec<String> = groups(&[&seed], display, &headings, &now()).into_iter().map(|g| g.id).collect();
+            let ids: Vec<String> = groups(&[&seed], &display, &headings, &now()).into_iter().map(|g| g.id).collect();
             for to in &ids {
                 let mut task = Task { id: "it".into(), tags: vec!["Home".into()], deadline: Some("2027-03-01".into()), ..Default::default() };
                 adopt(&mut task, Some("t:Home"), to, grouping, &now());
-                let groups = groups(&[&seed, &task], display, &headings, &now());
+                let groups = groups(&[&seed, &task], &display, &headings, &now());
                 assert!(groups.iter().any(|g| g.id == *to && g.tasks.iter().any(|t| t.id == "it")), "{grouping:?} {to}");
             }
         }
@@ -184,7 +238,7 @@ mod tests {
     fn one_whose_section_is_gone_is_with_those_in_none_and_sorting_puts_none_last() {
         let task = |id: &str, title: &str, priority, heading: Option<&str>| Task { id: id.into(), title: title.into(), priority, heading_id: heading.map(Into::into), ..Default::default() };
         let (a, b) = (task("a", "beta", None, Some("gone")), task("b", "Alpha", Some(Priority::Low), None));
-        let ids = |sorting| groups(&[&a, &b], Display { sorting, ..Default::default() }, &[], &now())[0].tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        let ids = |sorting| groups(&[&a, &b], &Display { sorting, ..Default::default() }, &[], &now())[0].tasks.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
         assert_eq!((ids(Sorting::Manual), ids(Sorting::Name), ids(Sorting::Priority)), (vec!["a".into(), "b".into()], vec!["b".into(), "a".into()], vec!["b".to_string(), "a".into()]));
     }
 }
