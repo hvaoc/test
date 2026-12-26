@@ -3,6 +3,7 @@
 
 pub mod book;
 mod details;
+mod builder;
 mod drops;
 mod groups;
 mod layouts;

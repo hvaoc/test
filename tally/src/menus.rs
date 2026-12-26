@@ -156,6 +156,15 @@ pub fn ask_name(title: &'static str, now: &str, done: impl Fn(String, &mut Windo
     });
 }
 
+/// What can be done to a saved view.
+pub fn view(menu: PopupMenu, id: &str) -> PopupMenu {
+    let (edit, delete) = (id.to_string(), id.to_string());
+    menu.item(item("Edit View", "pencil", move |window, cx| crate::builder::open(Some(&edit), window, cx))).separator().item(item("Delete View", "trash", move |window, cx| {
+        let id = delete.clone();
+        confirm("Delete this view?", "The to-dos in it are kept. This can’t be undone.", "Delete View", move |_, cx| _ = change(cx, |l| l.delete_view(&id)), window, cx);
+    }))
+}
+
 /// Ask before what cannot be undone.
 pub fn confirm(title: impl Into<SharedString>, about: impl Into<SharedString>, act: &'static str, done: impl Fn(&mut Window, &mut App) + 'static, window: &mut Window, cx: &mut App) {
     let (title, about, done) = (title.into(), about.into(), std::rc::Rc::new(done));

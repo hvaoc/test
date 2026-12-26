@@ -302,7 +302,10 @@ impl Page {
                         }))
                     })
                     .when(layouts::lays_out(&self.spot), |this| this.child(display_menu(self.spot.clone())))
-                    .when_some(if let Spot::Project(id) = &self.spot { Some(id.clone()) } else { None }, |this, id| this.child(project_menu(id))),
+                    .when_some(if let Spot::Project(id) = &self.spot { Some(id.clone()) } else { None }, |this, id| this.child(project_menu(id)))
+                    .when_some(if let Spot::View(id) = &self.spot { Some(id.clone()) } else { None }, |this, id| {
+                        this.child(Button::new("view-menu").ghost().small().icon(Icon::new(FileIcon("ellipsis"))).tooltip("View").dropdown_menu(move |menu, _, _| menus::view(menu, &id)))
+                    }),
             )
             .when(!about.is_empty(), |this| this.child(div().pl(px(36.)).text_sm().text_color(muted).child(about)))
     }

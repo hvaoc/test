@@ -7135,6 +7135,7 @@ dependencies = [
  "jiff 1.1.1",
  "log",
  "serde",
+ "serde_json",
  "tally-core",
 ]
 

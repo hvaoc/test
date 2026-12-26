@@ -165,13 +165,12 @@ impl Render for Lists {
             let id = view.id.clone();
             row(Spot::View(view.id.clone()), view.name.clone(), icon("bookmark", looks::colour(&view.color, cx)), front)
                 .context_menu(move |menu, _, _| {
-                    let id = id.clone();
-                    menu.item(menus::item("Delete View", "trash", move |_, cx| _ = change(cx, |l| l.delete_view(&id))))
+                    menus::view(menu, &id)
                 })
         }));
         let add = |_: &mut Window, cx: &mut App| {
-            Button::new("add-list").ghost().xsmall().text_color(cx.theme().sidebar_foreground).icon(Icon::new(FileIcon("plus"))).tooltip("New project or area").dropdown_menu(|menu, _, _| {
-                menu.item(menus::item("New Project", "hash", |window, cx| new_project(None, window, cx))).item(menus::item("New Area", "box", new_area))
+            Button::new("add-list").ghost().xsmall().text_color(cx.theme().sidebar_foreground).icon(Icon::new(FileIcon("plus"))).tooltip("New project, area or view").dropdown_menu(|menu, _, _| {
+                menu.item(menus::item("New Project", "hash", |window, cx| new_project(None, window, cx))).item(menus::item("New Area", "box", new_area)).item(menus::item("New View", "bookmark", |window, cx| crate::builder::open(None, window, cx)))
             })
         };
         let trouble = book::book(cx).read(cx).trouble.clone();

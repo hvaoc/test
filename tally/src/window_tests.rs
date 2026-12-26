@@ -323,6 +323,25 @@ fn a_bar_is_moved_and_stretched_by_days(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_view_is_made_and_changed_and_opens(cx: &mut TestAppContext) {
+    let mut run = run(cx);
+    assert!(!run.cx.update(|window, cx| crate::builder::Builder::make(" ", None, window, cx)), "it needs a name");
+    assert!(run.cx.update(|window, cx| crate::builder::Builder::make("Pressing", None, window, cx)));
+    run.cx.run_until_parked();
+    assert_eq!(run.tabs(), ["Pressing"]);
+    let view = run.cx.update(|_, cx| library(cx).state().views.iter().find(|v| v.name == "Pressing").cloned().unwrap());
+    // The tag it asked for was never picked, so nothing is asked of tags.
+    assert_eq!(view.query.describe(), "Priority is any of high");
+    assert!(run.cx.update(|window, cx| crate::builder::Builder::make("Urgent", Some(&view.id), window, cx)));
+    run.cx.run_until_parked();
+    assert_eq!(run.tabs(), ["Urgent"]);
+    // The dialog itself, with every kind of answer on it.
+    run.cx.update(|window, cx| crate::builder::open(Some(&view.id), window, cx));
+    run.cx.run_until_parked();
+    assert!(run.cx.update(|window, cx| gpui_kit::component::WindowExt::has_active_dialog(window, cx)));
+}
+
+#[gpui::test]
 fn settings_opens_over_the_window(cx: &mut TestAppContext) {
     let mut run = run(cx);
     run.cx.dispatch_action(dotts_shell::actions::OpenSettings);
