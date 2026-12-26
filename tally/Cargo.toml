@@ -1,3 +1,53 @@
+[package]
+name = "tally"
+version = "0.1.0"
+edition = "2024"
+description = "Tally: to-dos, projects and days, on GPUI Kit."
+publish = false
+
+[lib]
+name = "tally"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tally"
+path = "src/main.rs"
+
 [workspace]
 members = ["core"]
 resolver = "3"
+
+[dependencies]
+tally-core = { path = "core" }
+gpui-kit = "1.0"
+# The window: title bar, side panels, tabs, split view, search, Settings and
+# themes. Every line that names the kit names the same tag.
+# Until the kit has a tag with its branch tally/r5 in it, build against a
+# checkout of that branch: `scripts/kit local <checkout> --app <this folder>`
+# there, then pass `--config kit.local.toml` to cargo here.
+dotts-shell = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r5" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+include_dir = "0.7"
+log = "0.4"
+# The kit's calendar counts days in jiff.
+jiff = "1.0"
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+
+[patch.crates-io]
+gpui-kit = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r5" }
+gpui-base = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r5" }
+gpui-component = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r5" }
+gpui_platform_macos = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r5" }
+gpui_platform_windows = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r5" }
+gpui_platform_linux = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r5" }
+
+# A debug build keeps no debug info: macOS's runs to many gigabytes.
+[profile.dev]
+split-debuginfo = "off"
+debug = false
+
+[profile.dev.package."*"]
+opt-level = 2

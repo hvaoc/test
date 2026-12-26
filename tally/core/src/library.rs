@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::hlc::now_ms;
 use crate::model::*;
@@ -14,7 +15,8 @@ use crate::{Result, sample};
 
 pub struct Library {
     pub store: Store,
-    state: State,
+    /// Shared so that a search can read it off the window's thread.
+    state: Arc<State>,
     /// The to-dos with notes.
     noted: HashSet<String>,
 }
@@ -45,15 +47,16 @@ impl Library {
     }
 
     fn with(store: Store) -> Result<Self> {
-        let mut library = Library { store, state: State::default(), noted: HashSet::new() };
+        let mut library = Library { store, state: Arc::default(), noted: HashSet::new() };
         library.reload()?;
         Ok(library)
     }
 
     /// Read again from the database (after a sync).
     pub fn reload(&mut self) -> Result<()> {
-        self.state = self.store.state()?;
-        self.state.views.sort_by(|a, b| a.order.unwrap_or(0.0).total_cmp(&b.order.unwrap_or(0.0)));
+        let mut state = self.store.state()?;
+        state.views.sort_by(|a, b| a.order.unwrap_or(0.0).total_cmp(&b.order.unwrap_or(0.0)));
+        self.state = Arc::new(state);
         self.noted = self.store.noted()?.into_iter().collect();
         Ok(())
     }
@@ -62,8 +65,16 @@ impl Library {
         &self.state
     }
 
+    pub fn shared(&self) -> Arc<State> {
+        self.state.clone()
+    }
+
+    fn edit(&mut self) -> &mut State {
+        Arc::make_mut(&mut self.state)
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.state == State::default()
+        *self.state == State::default()
     }
 
     /// The example to-dos. Every device makes the same ones, so two that
@@ -91,16 +102,16 @@ impl Library {
 
     /// A new to-do, last in its list, with what `fill` puts in it.
     pub fn add_task(&mut self, fill: impl FnOnce(&mut Task)) -> Result<String> {
-        let mut task = Task { id: new_id("t"), created_at: now(), order: Some(now()), ..Task::default() };
+        let mut task = Task { id: new_id("t"), created_at: now(), order: Some(last(self.state.tasks.iter().map(|t| t.order))), ..Task::default() };
         fill(&mut task);
         self.store.put(&task)?;
         let id = task.id.clone();
-        self.state.tasks.push(task);
+        self.edit().tasks.push(task);
         Ok(id)
     }
 
     pub fn edit_task(&mut self, id: &str, edit: impl FnOnce(&mut Task)) -> Result<()> {
-        edit_in(&mut self.state.tasks, &mut self.store, id, edit)
+        edit_in(&mut Arc::make_mut(&mut self.state).tasks, &mut self.store, id, edit)
     }
 
     /// Done, or not done after all.
@@ -120,22 +131,22 @@ impl Library {
     pub fn empty_trash(&mut self) -> Result<()> {
         let ids: Vec<&str> = self.state.tasks.iter().filter(|t| t.is_trashed()).map(|t| t.id.as_str()).collect();
         self.store.delete(Task::KIND, &ids)?;
-        self.state.tasks.retain(|t| !t.is_trashed());
+        self.edit().tasks.retain(|t| !t.is_trashed());
         Ok(())
     }
 
     /// `ids` is a list as it now looks, after a drag in it.
     pub fn reorder_tasks(&mut self, ids: &[&str]) -> Result<()> {
-        reorder(&mut self.state.tasks, &mut self.store, ids, |t| &mut t.order)
+        reorder(&mut Arc::make_mut(&mut self.state).tasks, &mut self.store, ids, |t| &mut t.order)
     }
 
     pub fn reorder_projects(&mut self, ids: &[&str]) -> Result<()> {
-        reorder(&mut self.state.projects, &mut self.store, ids, |p| &mut p.order)
+        reorder(&mut Arc::make_mut(&mut self.state).projects, &mut self.store, ids, |p| &mut p.order)
     }
 
     pub fn reorder_views(&mut self, ids: &[&str]) -> Result<()> {
-        reorder(&mut self.state.views, &mut self.store, ids, |v| &mut v.order)?;
-        self.state.views.sort_by(|a, b| a.order.unwrap_or(0.0).total_cmp(&b.order.unwrap_or(0.0)));
+        reorder(&mut Arc::make_mut(&mut self.state).views, &mut self.store, ids, |v| &mut v.order)?;
+        self.edit().views.sort_by(|a, b| a.order.unwrap_or(0.0).total_cmp(&b.order.unwrap_or(0.0)));
         Ok(())
     }
 
@@ -149,7 +160,7 @@ impl Library {
             }
         }
         self.reorder_tasks(&tasks.iter().map(|p| p.id).collect::<Vec<_>>())?;
-        reorder(&mut self.state.headings, &mut self.store, headings, |h| &mut h.order)
+        reorder(&mut Arc::make_mut(&mut self.state).headings, &mut self.store, headings, |h| &mut h.order)
     }
 
     // ---- a to-do's checklist and notes
@@ -195,26 +206,26 @@ impl Library {
     }
 
     pub fn add_project(&mut self, name: &str, area: Option<&str>, color: &str) -> Result<String> {
-        let project = Project { id: new_id("proj"), name: name.into(), area_id: area.map(Into::into), color: color.into(), created_at: now(), order: Some(now()), ..Project::default() };
+        let project = Project { id: new_id("proj"), name: name.into(), area_id: area.map(Into::into), color: color.into(), created_at: now(), order: Some(last(self.state.projects.iter().map(|p| p.order))), ..Project::default() };
         self.store.put(&project)?;
         let id = project.id.clone();
-        self.state.projects.push(project);
+        self.edit().projects.push(project);
         Ok(id)
     }
 
     pub fn edit_project(&mut self, id: &str, edit: impl FnOnce(&mut Project)) -> Result<()> {
-        edit_in(&mut self.state.projects, &mut self.store, id, edit)
+        edit_in(&mut Arc::make_mut(&mut self.state).projects, &mut self.store, id, edit)
     }
 
     /// The project and its sections gone; its to-dos stay, in its area or
     /// the Inbox.
     pub fn delete_project(&mut self, id: &str) -> Result<()> {
-        edit_where(&mut self.state.tasks, &mut self.store, |t| t.project_id.as_deref() == Some(id), |t| (t.project_id, t.heading_id) = (None, None))?;
+        edit_where(&mut Arc::make_mut(&mut self.state).tasks, &mut self.store, |t| t.project_id.as_deref() == Some(id), |t| (t.project_id, t.heading_id) = (None, None))?;
         let headings: Vec<&str> = self.state.headings.iter().filter(|h| h.project_id.as_deref() == Some(id)).map(|h| h.id.as_str()).collect();
         self.store.delete(Heading::KIND, &headings)?;
-        self.state.headings.retain(|h| h.project_id.as_deref() != Some(id));
+        self.edit().headings.retain(|h| h.project_id.as_deref() != Some(id));
         self.store.delete(Project::KIND, &[id])?;
-        self.state.projects.retain(|p| p.id != id);
+        self.edit().projects.retain(|p| p.id != id);
         Ok(())
     }
 
@@ -229,19 +240,19 @@ impl Library {
         let heading = Heading { id: new_id("head"), project_id: Some(project.into()), title: title.into(), order: Some(now()), ..Heading::default() };
         self.store.put(&heading)?;
         let id = heading.id.clone();
-        self.state.headings.push(heading);
+        self.edit().headings.push(heading);
         Ok(id)
     }
 
     pub fn edit_heading(&mut self, id: &str, edit: impl FnOnce(&mut Heading)) -> Result<()> {
-        edit_in(&mut self.state.headings, &mut self.store, id, edit)
+        edit_in(&mut Arc::make_mut(&mut self.state).headings, &mut self.store, id, edit)
     }
 
     /// The section gone, its to-dos left in the project.
     pub fn delete_heading(&mut self, id: &str) -> Result<()> {
-        edit_where(&mut self.state.tasks, &mut self.store, |t| t.heading_id.as_deref() == Some(id), |t| t.heading_id = None)?;
+        edit_where(&mut Arc::make_mut(&mut self.state).tasks, &mut self.store, |t| t.heading_id.as_deref() == Some(id), |t| t.heading_id = None)?;
         self.store.delete(Heading::KIND, &[id])?;
-        self.state.headings.retain(|h| h.id != id);
+        self.edit().headings.retain(|h| h.id != id);
         Ok(())
     }
 
@@ -253,20 +264,20 @@ impl Library {
         let area = Area { id: new_id("area"), name: name.into(), color: color.into(), ..Area::default() };
         self.store.put(&area)?;
         let id = area.id.clone();
-        self.state.areas.push(area);
+        self.edit().areas.push(area);
         Ok(id)
     }
 
     pub fn edit_area(&mut self, id: &str, edit: impl FnOnce(&mut Area)) -> Result<()> {
-        edit_in(&mut self.state.areas, &mut self.store, id, edit)
+        edit_in(&mut Arc::make_mut(&mut self.state).areas, &mut self.store, id, edit)
     }
 
     /// The area gone; what was in it stays, in no area.
     pub fn delete_area(&mut self, id: &str) -> Result<()> {
-        edit_where(&mut self.state.projects, &mut self.store, |p| p.area_id.as_deref() == Some(id), |p| p.area_id = None)?;
-        edit_where(&mut self.state.tasks, &mut self.store, |t| t.area_id.as_deref() == Some(id), |t| t.area_id = None)?;
+        edit_where(&mut Arc::make_mut(&mut self.state).projects, &mut self.store, |p| p.area_id.as_deref() == Some(id), |p| p.area_id = None)?;
+        edit_where(&mut Arc::make_mut(&mut self.state).tasks, &mut self.store, |t| t.area_id.as_deref() == Some(id), |t| t.area_id = None)?;
         self.store.delete(Area::KIND, &[id])?;
-        self.state.areas.retain(|a| a.id != id);
+        self.edit().areas.retain(|a| a.id != id);
         Ok(())
     }
 
@@ -275,7 +286,7 @@ impl Library {
     pub fn add_tag(&mut self, tag: &str) -> Result<()> {
         if !self.state.tags.iter().any(|t| t == tag) {
             self.store.set_tag(tag, true)?;
-            self.state.tags.push(tag.into());
+            self.edit().tags.push(tag.into());
         }
         Ok(())
     }
@@ -288,19 +299,25 @@ impl Library {
         let view = CustomView { id: new_id("view"), name: name.into(), icon: icon.into(), color: color.into(), query, order: Some(now()), ..CustomView::default() };
         self.store.put(&view)?;
         let id = view.id.clone();
-        self.state.views.push(view);
+        self.edit().views.push(view);
         Ok(id)
     }
 
     pub fn edit_view(&mut self, id: &str, edit: impl FnOnce(&mut CustomView)) -> Result<()> {
-        edit_in(&mut self.state.views, &mut self.store, id, edit)
+        edit_in(&mut Arc::make_mut(&mut self.state).views, &mut self.store, id, edit)
     }
 
     pub fn delete_view(&mut self, id: &str) -> Result<()> {
         self.store.delete(CustomView::KIND, &[id])?;
-        self.state.views.retain(|v| v.id != id);
+        self.edit().views.retain(|v| v.id != id);
         Ok(())
     }
+}
+
+/// The place after all of `orders`: the time, unless two came in the same
+/// millisecond or the clock went back.
+fn last(orders: impl Iterator<Item = Option<f64>>) -> f64 {
+    orders.flatten().fold(now(), |last, order| last.max(order + 1.))
 }
 
 /// Kept first, shown second: a write that fails leaves the window with what
@@ -425,5 +442,15 @@ mod tests {
         assert_eq!(b.state().tasks.len(), count);
         assert!(b.has_note("seed-task-1"));
         assert_kept(&b);
+    }
+
+    #[test]
+    fn what_is_added_at_once_keeps_its_order() {
+        let mut library = Library::in_memory().unwrap();
+        let ids: Vec<String> = (0..50).map(|_| library.add_task(|_| {}).unwrap()).collect();
+        library.reload().unwrap();
+        let mut tasks: Vec<_> = library.state().tasks.iter().collect();
+        tasks.sort_by(|a, b| crate::lists::by_order(a, b));
+        assert_eq!(tasks.iter().map(|t| &t.id).collect::<Vec<_>>(), ids.iter().collect::<Vec<_>>());
     }
 }

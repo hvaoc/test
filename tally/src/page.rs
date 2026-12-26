@@ -1,0 +1,521 @@
+//! One tab: a list, a project, an area or a saved view, with its to-dos.
+
+use std::collections::HashSet;
+use std::path::Path;
+
+use dotts_shell::icons::FileIcon;
+use dotts_shell::panels::PanelRequest;
+use dotts_shell::{AnyContent, Content, Offer, Panel, settings as kept};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::list::ListItem;
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::progress::ProgressCircle;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tag::Tag;
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use tally_core::dates::{self, Now};
+use tally_core::lists::SmartList;
+use tally_core::model::{Status, Task, when};
+
+use crate::book::{self, change, library};
+use crate::details::{DETAILS, Details};
+use crate::rows::{Row, Section, rows};
+use crate::spot::Spot;
+use crate::{looks, menus, settings};
+
+actions!(tally, [NewToDo, SelectNext, SelectPrevious, ToggleDone, OpenParts, CloseParts, TrashToDo, Deselect]);
+
+const CONTEXT: &str = "TallyPage";
+const COLUMN: f32 = 760.;
+
+pub fn bind_keys(cx: &mut App) {
+    // Not while words are being typed.
+    let list = Some("TallyPage && !Input");
+    cx.bind_keys([
+        KeyBinding::new(if cfg!(target_os = "macos") { "cmd-n" } else { "ctrl-n" }, NewToDo, Some(CONTEXT)),
+        KeyBinding::new("down", SelectNext, list),
+        KeyBinding::new("up", SelectPrevious, list),
+        KeyBinding::new("space", ToggleDone, list),
+        KeyBinding::new("right", OpenParts, list),
+        KeyBinding::new("left", CloseParts, list),
+        KeyBinding::new("backspace", TrashToDo, list),
+        KeyBinding::new("escape", Deselect, list),
+    ]);
+}
+
+pub struct Page {
+    spot: Spot,
+    rows: Vec<Row>,
+    now: Now,
+    /// The to-dos whose parts are shown.
+    opened: HashSet<String>,
+    chosen: Option<Entity<Details>>,
+    adding: Entity<InputState>,
+    list: ListState,
+    focus: FocusHandle,
+    _clock: gpui_kit::Task<()>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<PanelRequest> for Page {}
+
+pub fn open(path: &Path, window: &mut Window, cx: &mut App) -> anyhow::Result<AnyContent> {
+    let spot = Spot::from_path(path).ok_or_else(|| anyhow::anyhow!("there is no such list"))?;
+    let page = cx.new(|cx| Page::new(spot, window, cx));
+    let focus = page.focus_handle(cx);
+    window.focus(&focus, cx);
+    Ok(AnyContent::asking(page))
+}
+
+impl Page {
+    fn new(spot: Spot, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let adding = cx.new(|cx| InputState::new(window, cx).placeholder("New To-Do"));
+        let subscriptions = vec![
+            cx.observe(&book::book(cx), |this: &mut Self, _, cx| this.refresh(cx)),
+            cx.observe_global::<kept::SettingsGlobal>(|this: &mut Self, cx| this.refresh(cx)),
+            cx.subscribe_in(&adding, window, |this: &mut Self, field, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.add(field, window, cx);
+                }
+            }),
+        ];
+        // Midnight, or the hour the day starts at, passes with the window open.
+        let clock = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
+                let still = this.update(cx, |this: &mut Self, cx| {
+                    if settings::now().today != this.now.today {
+                        this.refresh(cx);
+                    }
+                });
+                if still.is_err() {
+                    break;
+                }
+            }
+        });
+        let mut page = Page {
+            spot,
+            rows: Vec::new(),
+            now: settings::now(),
+            opened: HashSet::new(),
+            chosen: None,
+            adding,
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            focus: cx.focus_handle(),
+            _clock: clock,
+            _subscriptions: subscriptions,
+        };
+        page.refresh(cx);
+        page
+    }
+
+    /// Work the rows out again, the page left where it was.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.now = settings::now();
+        let rows = rows(&self.spot, library(cx), &settings::current(), &self.now, &self.opened);
+        if rows.len() != self.rows.len() {
+            let top = self.list.logical_scroll_top();
+            self.list.reset(rows.len());
+            self.list.scroll_to(top);
+        } else {
+            self.list.remeasure();
+        }
+        self.rows = rows;
+        if self.chosen_id(cx).is_some_and(|id| library(cx).task(&id).is_none()) {
+            self.choose(None, cx);
+        }
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub fn details(&self) -> Option<Entity<Details>> {
+        self.chosen.clone()
+    }
+
+    pub fn chosen_id(&self, cx: &App) -> Option<String> {
+        self.chosen.as_ref().map(|details| details.read(cx).id.clone())
+    }
+
+    fn choose(&mut self, details: Option<Entity<Details>>, cx: &mut Context<Self>) {
+        let asks = match (&self.chosen, &details) {
+            (None, Some(_)) => Some(PanelRequest::Show(DETAILS)),
+            (Some(_), None) => Some(PanelRequest::Hide(DETAILS)),
+            _ => None,
+        };
+        self.chosen = details;
+        if let Some(asks) = asks {
+            cx.emit(asks);
+        }
+        cx.notify();
+    }
+
+    fn select(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.chosen_id(cx).as_deref() != Some(id) {
+            let details = cx.new(|cx| Details::new(id.into(), window, cx));
+            self.choose(Some(details), cx);
+        }
+    }
+
+    /// Choose the to-do `by` rows on, past the sections.
+    fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let tasks: Vec<(usize, String)> = self.rows.iter().enumerate().filter_map(|(at, row)| if let Row::Task { id, .. } = row { Some((at, id.clone())) } else { None }).collect();
+        let chosen = self.chosen_id(cx);
+        let next = match tasks.iter().position(|(_, id)| Some(id) == chosen.as_ref()) {
+            Some(at) => at.saturating_add_signed(by).min(tasks.len() - 1),
+            None => 0,
+        };
+        if let Some((at, id)) = tasks.get(next) {
+            self.list.scroll_to_reveal_item(*at);
+            self.select(id, window, cx);
+        }
+    }
+
+    fn unfold(&mut self, id: &str, open: bool, cx: &mut Context<Self>) {
+        if open {
+            self.opened.insert(id.into());
+        } else {
+            self.opened.remove(id);
+        }
+        self.refresh(cx);
+    }
+
+    /// What a new to-do here starts with, so that it stays here.
+    fn file(&self, task: &mut Task, cx: &App) {
+        match &self.spot {
+            Spot::List(SmartList::Today) => task.when = Some(when::TODAY.into()),
+            Spot::List(SmartList::Someday) => task.when = Some(when::SOMEDAY.into()),
+            Spot::List(SmartList::Upcoming) => task.when = Some(dates::add_days(&self.now.today, 1)),
+            Spot::Project(id) => {
+                task.area_id = library(cx).project(id).and_then(|project| project.area_id.clone());
+                task.project_id = Some(id.clone());
+            }
+            Spot::Area(id) => task.area_id = Some(id.clone()),
+            _ => {}
+        }
+    }
+
+    /// Nothing is added by hand to what is done, deleted, late or searched for.
+    fn takes_new(&self) -> bool {
+        !matches!(self.spot, Spot::List(SmartList::Logbook | SmartList::Trash | SmartList::Overdue | SmartList::Anytime) | Spot::View(_))
+    }
+
+    fn add(&mut self, field: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>) {
+        let title = field.read(cx).value().trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        let mut filed = Task::default();
+        self.file(&mut filed, cx);
+        change(cx, |library| library.add_task(|task| (task.title, task.when, task.project_id, task.area_id) = (title, filed.when, filed.project_id, filed.area_id)));
+        field.update(cx, |field, cx| field.set_value("", window, cx));
+    }
+
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let library = library(cx);
+        let muted = cx.theme().muted_foreground;
+        let (name, icon, colour) = match &self.spot {
+            Spot::List(list) => {
+                let (icon, colour) = looks::list(*list);
+                (list.title().to_string(), icon, colour)
+            }
+            Spot::Project(id) => library.project(id).map(|p| (if p.emoji.is_empty() { p.name.clone() } else { format!("{} {}", p.emoji, p.name) }, "hash", looks::colour(&p.color, cx))).unwrap_or_default(),
+            Spot::Area(id) => library.area(id).map(|a| (if a.emoji.is_empty() { a.name.clone() } else { format!("{} {}", a.emoji, a.name) }, "box", looks::colour(&a.color, cx))).unwrap_or_default(),
+            Spot::View(id) => library.view(id).map(|v| (v.name.clone(), "bookmark", looks::colour(&v.color, cx))).unwrap_or_default(),
+        };
+        let about = match &self.spot {
+            Spot::List(SmartList::Today) => dates::long(&self.now.today),
+            Spot::Project(id) => library.project(id).map(|p| p.notes.clone()).unwrap_or_default(),
+            Spot::View(id) => library.view(id).map(|v| v.query.describe()).unwrap_or_default(),
+            _ => String::new(),
+        };
+        let counted = matches!(self.spot, Spot::Project(_)).then(|| {
+            let Spot::Project(id) = &self.spot else { return (0, 0) };
+            let tasks = tally_core::lists::in_project(library.state(), id);
+            (tasks.iter().filter(|t| !t.is_open()).count(), tasks.len())
+        });
+        let has_trash = self.spot == Spot::List(SmartList::Trash) && !self.rows.is_empty();
+        v_flex()
+            .px_6()
+            .pt_6()
+            .pb_2()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(Icon::new(FileIcon(icon)).size(px(24.)).text_color(colour))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(24.)).font_weight(FontWeight::BOLD).child(name))
+                    .when_some(counted.filter(|(_, all)| *all > 0), |this, (done, all)| {
+                        this.child(div().text_sm().text_color(muted).child(format!("{done}/{all}"))).child(ProgressCircle::new("done").small().color(colour).value(done as f32 * 100. / all as f32))
+                    })
+                    .when(has_trash, |this| {
+                        this.child(Button::new("empty-trash").outline().small().label("Empty Trash").on_click(|_, window, cx| {
+                            menus::confirm("Empty the Trash?", "Every to-do in it is deleted for good. This can’t be undone.", "Empty Trash", |_, cx| _ = change(cx, |l| l.empty_trash()), window, cx);
+                        }))
+                    })
+                    .when_some(if let Spot::Project(id) = &self.spot { Some(id.clone()) } else { None }, |this, id| this.child(project_menu(id))),
+            )
+            .when(!about.is_empty(), |this| this.child(div().pl(px(36.)).text_sm().text_color(muted).child(about)))
+    }
+
+    fn row(&mut self, at: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        match self.rows.get(at).cloned() {
+            Some(Row::Section(section)) => self.section(at, section, cx).into_any_element(),
+            Some(Row::Task { id, depth, folded }) => match library(cx).task(&id).cloned() {
+                Some(task) => self.task(at, task, depth, folded, cx).into_any_element(),
+                None => div().into_any_element(),
+            },
+            None => div().into_any_element(),
+        }
+    }
+
+    fn section(&self, at: usize, section: Section, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
+        let accent = section.list.map(looks::list);
+        h_flex()
+            .mx_6()
+            .pt_5()
+            .pb_1()
+            .gap_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .when_some(section.heading.clone(), |this, id| {
+                let fold = id.clone();
+                this.child(
+                    Button::new(("fold", at))
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(FileIcon(if section.folded { "chevron-right" } else { "chevron-down" })))
+                        .tooltip(if section.folded { "Show" } else { "Hide" })
+                        .on_click(move |_, _, cx| _ = change(cx, |l| l.edit_heading(&fold, |h| h.collapsed = !h.collapsed))),
+                )
+            })
+            .when_some(accent, |this, (icon, colour)| this.child(Icon::new(FileIcon(icon)).size(px(16.)).text_color(colour)))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(section.title.clone()))
+            .child(div().flex_1().min_w_0().truncate().text_sm().text_color(theme.muted_foreground).child(section.note.clone()))
+            .when(section.all > 0, |this| {
+                this.child(div().text_xs().text_color(theme.muted_foreground).child(format!("{}/{}", section.done, section.all)))
+                    .child(ProgressCircle::new(("section", at)).xsmall().value(section.done as f32 * 100. / section.all as f32))
+            })
+            .when_some(section.heading, |this, id| {
+                let title = section.title;
+                this.child(Button::new(("section-menu", at)).ghost().xsmall().icon(Icon::new(FileIcon("ellipsis"))).tooltip("Section").dropdown_menu(move |menu, _, _| {
+                    let (rename, delete, name) = (id.clone(), id.clone(), title.clone());
+                    menu.item(menus::item("Rename", "pencil", move |window, cx| {
+                        let id = rename.clone();
+                        menus::ask_name("Rename Section", &name, move |name, _, cx| _ = change(cx, |l| l.edit_heading(&id, |h| h.title = name)), window, cx);
+                    }))
+                    .item(menus::item("Delete Section", "trash", move |window, cx| {
+                        let id = delete.clone();
+                        menus::confirm("Delete this section?", "Its to-dos stay in the project. This can’t be undone.", "Delete Section", move |_, cx| _ = change(cx, |l| l.delete_heading(&id)), window, cx);
+                    }))
+                }))
+            })
+    }
+
+    fn task(&self, at: usize, task: Task, depth: usize, folded: Option<bool>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme().clone();
+        let library = library(cx);
+        let done = !task.is_open();
+        let project = task.project_id.as_deref().and_then(|id| library.project(id));
+        let area = task.area_id.as_deref().filter(|_| project.is_none()).and_then(|id| library.area(id));
+        let in_project = matches!(self.spot, Spot::Project(_));
+        let tint = task.priority.map(looks::priority).or_else(|| project.map(|p| looks::colour(&p.color, cx)));
+        let muted = theme.muted_foreground;
+        let small = |icon: &'static str, words: String, colour: Hsla| h_flex().gap_1().child(Icon::new(FileIcon(icon)).size(px(12.)).text_color(colour)).when(!words.is_empty(), |this| this.child(words));
+        let mut about: Vec<AnyElement> = Vec::new();
+        if !in_project && let Some(project) = project {
+            about.push(small("hash", project.name.clone(), looks::colour(&project.color, cx)).into_any_element());
+        }
+        if let Some(area) = area {
+            about.push(small("box", area.name.clone(), looks::colour(&area.color, cx)).into_any_element());
+        }
+        // The day, where the page does not already say it.
+        let told = matches!(self.spot, Spot::List(SmartList::Today | SmartList::Upcoming | SmartList::Someday));
+        if let Some(when) = task.when.as_deref().filter(|_| !told) {
+            let late = !done && task.day().is_some_and(|day| self.now.is_past(day));
+            about.push(small("calendar-days", menus::when_name(Some(when), &self.now), if late { looks::late() } else { muted }).into_any_element());
+        }
+        if let Some(minutes) = task.start_minutes {
+            about.push(small("clock", dates::clock(minutes), muted).into_any_element());
+        }
+        if library.has_note(&task.id) {
+            about.push(small("text-align-start", String::new(), muted).into_any_element());
+        }
+        if !task.checklist.is_empty() {
+            about.push(small("list-checks", format!("{}/{}", task.checklist.iter().filter(|c| c.done).count(), task.checklist.len()), muted).into_any_element());
+        }
+        if folded.is_some() {
+            let parts = tally_core::lists::parts(library.state(), &task.id);
+            about.push(small("list-tree", format!("{}/{}", parts.iter().filter(|t| !t.is_open()).count(), parts.len()), muted).into_any_element());
+        }
+        if let Some(day) = task.deadline.as_deref() {
+            let late = !done && (self.now.is_past(day) || self.now.is_today(day));
+            let colour = if late { looks::late() } else { muted };
+            about.push(small("hourglass", dates::relative(day, &self.now), colour).text_color(colour).into_any_element());
+        }
+        about.extend(task.tags.iter().map(|tag| Tag::secondary().small().child(tag.clone()).into_any_element()));
+
+        let chosen = self.chosen_id(cx).as_ref() == Some(&task.id);
+        let title = if task.title.is_empty() { "New To-Do".to_string() } else { task.title.clone() };
+        let (toggle, fold, menu) = (task.id.clone(), task.id.clone(), task.id.clone());
+        let id = task.id.clone();
+        let item = ListItem::new(("task", at))
+            .selected(chosen)
+            .px_2()
+            .py_1p5()
+            .rounded(theme.radius)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                window.focus(&this.focus, cx);
+                this.select(&id, window, cx);
+            }))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_start()
+                    .gap_2()
+                    .pl(px(24. * depth as f32))
+                    .child(div().w(px(20.)).flex_none().when_some(folded, |this, folded| {
+                        this.child(Button::new(("parts", at)).ghost().xsmall().icon(Icon::new(FileIcon(if folded { "chevron-right" } else { "chevron-down" }))).tooltip("Sub-to-dos").on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.unfold(&fold, folded, cx);
+                        })))
+                    }))
+                    .child(div().pt(px(4.)).child(Checkbox::new(("done", at)).accessibility_label(title.clone()).checked(done).when_some(tint, Checkbox::color).on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        change(cx, |l| l.toggle_task(&toggle));
+                    })))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(div().truncate().when(done, |this| this.line_through().text_color(muted)).child(title))
+                            .when(!about.is_empty(), |this| this.child(h_flex().flex_wrap().gap_x_3().gap_y_1().text_xs().text_color(muted).children(about))),
+                    )
+                    .when_some(task.priority, |this, priority| this.child(div().pt(px(3.)).child(Icon::new(FileIcon("flag")).size(px(14.)).text_color(looks::priority(priority))))),
+            );
+        div().px_4().child(div().id(("row", at)).child(item).context_menu(move |popup, window, cx| menus::task(popup, &menu, window, cx)))
+    }
+
+    fn act(&mut self, cx: &mut Context<Self>, act: impl FnOnce(&mut Self, String, &mut Context<Self>)) {
+        if let Some(id) = self.chosen_id(cx) {
+            act(self, id, cx);
+        }
+    }
+}
+
+fn project_menu(id: String) -> impl IntoElement {
+    Button::new("project-menu").ghost().small().icon(Icon::new(FileIcon("ellipsis"))).tooltip("Project").dropdown_menu(move |menu, window, cx| {
+        let (section, rename, delete, paint) = (id.clone(), id.clone(), id.clone(), id.clone());
+        menu.item(menus::item("New Section", "plus", move |window, cx| {
+            let id = section.clone();
+            menus::ask_name("New Section", "", move |name, _, cx| _ = change(cx, |l| l.add_heading(&id, &name)), window, cx);
+        }))
+        .submenu("Colour", window, cx, move |menu, _, cx| {
+            let now = library(cx).project(&paint).map(|p| p.color.clone()).unwrap_or_default();
+            looks::COLOURS.iter().fold(menu, |menu, (name, hex)| {
+                let id = paint.clone();
+                menu.item(PopupMenuItem::new(*name).icon(Icon::new(FileIcon("hash")).text_color(looks::colour(hex, cx))).checked(now == *hex).on_click(move |_, _, cx| _ = change(cx, |l| l.edit_project(&id, |p| p.color = hex.to_string()))))
+            })
+        })
+        .item(menus::item("Rename", "pencil", move |window, cx| crate::lists::rename_project(&rename, window, cx)))
+        .separator()
+        .item(menus::item("Delete Project", "trash", move |window, cx| crate::lists::delete_project(&delete, window, cx)))
+    })
+}
+
+impl Content for Page {
+    fn offers(&self, _: &App) -> Vec<Offer> {
+        self.chosen.iter().map(|_| Offer::new(DETAILS, "Details", 330.)).collect()
+    }
+
+    fn put_panels(&mut self, _: Option<Panel>, _: Option<Panel>, _: &mut Window, _: &mut Context<Self>) {}
+
+    fn panel(&mut self, panel: Panel, _: &mut Window, _: &mut Context<Self>) -> Option<AnyElement> {
+        (panel == DETAILS).then(|| self.chosen.clone())?.map(IntoElement::into_any_element)
+    }
+
+    /// `needle` is a to-do's id: what Tally's search gives for each.
+    fn reveal(&mut self, needle: Option<&str>, _: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(task) = needle.and_then(|id| library(cx).task(id)).cloned() else { return };
+        let mut above = task.parent_id.clone();
+        while let Some(id) = above.take().filter(|id| self.opened.insert(id.clone())) {
+            above = library(cx).task(&id).and_then(|t| t.parent_id.clone());
+        }
+        self.refresh(cx);
+        if let Some(at) = self.rows.iter().position(|row| matches!(row, Row::Task { id, .. } if *id == task.id)) {
+            self.list.scroll_to_reveal_item(at);
+        }
+        self.select(&task.id, window, cx);
+        // Once the dialog it was found in has closed and given the keys back.
+        cx.defer_in(window, |this, window, cx| window.focus(&this.focus, cx));
+    }
+}
+
+impl Focusable for Page {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let centred = kept::with(|s: &settings::Tally| s.centered_content);
+        let column = |this: Div| this.w_full().when(centred, |this| this.max_w(px(COLUMN)).mx_auto());
+        let rows = list(self.list.clone(), cx.processor(move |this, at, window, cx| {
+            let row = this.row(at, window, cx);
+            div().w_full().when(centred, |this| this.max_w(px(COLUMN)).mx_auto()).child(row).into_any_element()
+        }));
+        v_flex()
+            .id("tally-page")
+            .key_context(CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &NewToDo, window, cx| {
+                if this.takes_new() {
+                    this.adding.update(cx, |field, cx| field.focus(window, cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SelectNext, window, cx| this.step(1, window, cx)))
+            .on_action(cx.listener(|this, _: &SelectPrevious, window, cx| this.step(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleDone, _, cx| this.act(cx, |_, id, cx| _ = change(cx, |l| l.toggle_task(&id)))))
+            .on_action(cx.listener(|this, _: &TrashToDo, _, cx| this.act(cx, |_, id, cx| _ = change(cx, |l| l.set_status(&id, Status::Trashed)))))
+            .on_action(cx.listener(|this, _: &OpenParts, _, cx| this.act(cx, |this, id, cx| this.unfold(&id, true, cx))))
+            .on_action(cx.listener(|this, _: &CloseParts, _, cx| this.act(cx, |this, id, cx| this.unfold(&id, false, cx))))
+            .on_action(cx.listener(|this, _: &Deselect, _, cx| this.choose(None, cx)))
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(column(div()).child(self.header(cx)))
+            .when(self.takes_new(), |this| {
+                this.child(column(div()).child(div().px_6().pb_1().child(Input::new(&self.adding).appearance(false).prefix(Icon::new(FileIcon("plus")).size(px(16.)).text_color(cx.theme().muted_foreground)))))
+            })
+            .child(div().flex_1().min_h_0().map(|this| {
+                if self.rows.is_empty() {
+                    this.child(Empty::new().child(EmptyHeader::new().title(EmptyTitle::new().child("Nothing here")).description(EmptyDescription::new().child(empty(&self.spot)))))
+                } else {
+                    this.child(rows.size_full()).vertical_scrollbar(&self.list)
+                }
+            }))
+    }
+}
+
+fn empty(spot: &Spot) -> &'static str {
+    match spot {
+        Spot::List(SmartList::Inbox) => "To-dos with no list and no day land here.",
+        Spot::List(SmartList::Today) => "Nothing is planned for today.",
+        Spot::List(SmartList::Upcoming) => "To-dos planned for a later day show here.",
+        Spot::List(SmartList::Overdue) => "Nothing is late.",
+        Spot::List(SmartList::Anytime) => "To-dos you could start now show here.",
+        Spot::List(SmartList::Someday) => "Put off what can wait, and it is kept here.",
+        Spot::List(SmartList::Logbook) => "What you finish is kept here.",
+        Spot::List(SmartList::Trash) => "The Trash is empty.",
+        Spot::Project(_) => "Add this project’s first to-do above.",
+        Spot::Area(_) => "To-dos with a day in this area’s projects show here.",
+        Spot::View(_) => "No to-do fits this view now.",
+    }
+}

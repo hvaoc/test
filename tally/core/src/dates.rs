@@ -76,6 +76,14 @@ pub fn long(day: &str) -> String {
     date(day).map_or_else(String::new, |d| format!("{}, {} {}", weekday(d), month(d), d.day()))
 }
 
+/// "December 2026", for a time in milliseconds, where this device is.
+pub fn month_of(ms: f64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms as i64).map_or_else(String::new, |time| {
+        let day = time.with_timezone(&chrono::Local).date_naive();
+        format!("{} {}", month(day), day.year())
+    })
+}
+
 /// "9:05 AM".
 pub fn clock(minutes: u32) -> String {
     let (hour, minute) = (minutes / 60, minutes % 60);

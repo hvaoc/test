@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tally: features to carry over</title>
+<style>
+:root{--bg:#fff;--fg:#1c1d1f;--soft:#5c6066;--line:#e3e6ea;--fill:#f6f7f9;--link:#1f62d0}
+@media(prefers-color-scheme:dark){:root{--bg:#1b1d21;--fg:#f1f3f5;--soft:#b7bcc4;--line:#33373d;--fill:#23262b;--link:#7fb0ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:860px;margin:0 auto;padding:40px 20px 72px}
+h1{font-size:28px;line-height:1.2;margin:0 0 8px}
+h2{font-size:20px;margin:40px 0 8px}
+p{margin:8px 0}.soft{color:var(--soft)}
+a{color:var(--link)}
+code{font:13px ui-monospace,Menlo,monospace;background:var(--fill);padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}
+.scroll{overflow-x:auto;margin:12px 0}
+table{border-collapse:collapse;width:100%;min-width:560px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px 9px 0;border-bottom:1px solid var(--line)}
+th{font-size:13px;color:var(--soft);font-weight:600}
+li{margin:6px 0}
+</style>
+</head>
+<body><main>
+<h1>Tally: features to carry over</h1>
+<p class="soft">26 December 2026. Read from the source at commit <code>8a26244</code>, not checked by using each app. The Mac app shows the web build in a window, so the two mostly match.</p>
+<p>The port is done when every row below works on each platform marked Yes.</p>
+<h2>Lists and organising</h2>
+<div class="scroll"><table>
+<tr><th>Feature</th><th>Mac</th><th>Web</th><th>Phone and tablet</th></tr>
+<tr><td>Inbox, Today, Upcoming, Overdue, Anytime, Someday, Logbook, Trash, with counts</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Today split into morning and This Evening</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Reorder the middle lists in the sidebar</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Areas and projects: create, rename, colour, emoji, delete, reorder, collapse areas</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Project notes and progress ring</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Sections in projects: title, description, reorder, delete, and three states: collapsed, partly shown, full</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Section headings that stay at the top while scrolling</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Restore from Trash, empty Trash</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Drag a to-do onto a list or project in the sidebar</td><td>Yes</td><td>Yes</td><td>Tablet only</td></tr>
+<tr><td>Show and hide the sidebar</td><td>Yes</td><td>Yes</td><td>Tablet only; slides over in portrait</td></tr>
+</table></div>
+<h2>To-dos</h2>
+<div class="scroll"><table>
+<tr><th>Feature</th><th>Mac</th><th>Web</th><th>Phone and tablet</th></tr>
+<tr><td>Title, notes, checklist, and sub-tasks nested to any depth</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Date: Today, This Evening, Tomorrow, weekend, next week, Someday, or a calendar date</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Start time, duration and time zone</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Deadline, priority, labels</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Location, with address suggestions from OpenStreetMap</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Complete, move, delete</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Drag to reorder, and drag sideways to nest</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Add in place, staying open for the next one</td><td>Yes</td><td>Yes</td><td>Tablet only</td></tr>
+<tr><td>Add button with a quick-add sheet</td><td>No</td><td>No</td><td>Phone</td></tr>
+<tr><td>Very long lists (thousands of to-dos) stay quick</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+</table></div>
+<h2>Project layouts</h2>
+<div class="scroll"><table>
+<tr><th>Feature</th><th>Mac</th><th>Web</th><th>Phone and tablet</th></tr>
+<tr><td>List and by date</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Board, grouped by section, priority, date or label; drag between columns</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Calendar by month, week and day; drag to reschedule; panel of unscheduled to-dos; one-day pop-up</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Timeline: drag and resize bars, day and week zoom, today line</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Display menu: group, sort, show completed, filter by date, priority and label</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+</table></div>
+<h2>Search and saved views</h2>
+<div class="scroll"><table>
+<tr><th>Feature</th><th>Mac</th><th>Web</th><th>Phone and tablet</th></tr>
+<tr><td>Fuzzy title search, across everything or inside one area or project</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Filters on label, priority, date, deadline, time and duration, matching all or any</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Save a search as a view with a name, icon and colour; edit and delete it</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+</table></div>
+<h2>Accounts, teams and sync</h2>
+<div class="scroll"><table>
+<tr><th>Feature</th><th>Mac</th><th>Web</th><th>Phone and tablet</th></tr>
+<tr><td>Sign up, sign in, sign out</td><td>Yes</td><td>Yes</td><td>To check</td></tr>
+<tr><td>Confirm an email, reset a password, join by link</td><td>Needs the browser</td><td>Yes</td><td>Needs the browser</td></tr>
+<tr><td>Workspaces: create, switch, rename, delete, leave</td><td>Partly: one local copy, so switching is limited</td><td>Yes</td><td>To check</td></tr>
+<tr><td>Members, roles, removal; invitations by email, link and QR code</td><td>Yes</td><td>Yes</td><td>To check</td></tr>
+<tr><td>Works offline and merges changes later</td><td>Yes</td><td>Yes</td><td>To check</td></tr>
+<tr><td>Live updates, "added by" labels and "editing" markers</td><td>Yes</td><td>Yes</td><td>To check</td></tr>
+<tr><td>Teammates' cursors inside notes</td><td>Yes</td><td>Yes</td><td>No</td></tr>
+<tr><td>Several browser tabs kept in step</td><td>No</td><td>Yes</td><td>No</td></tr>
+<tr><td>Opens with no network</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+</table></div>
+<p><strong>To check:</strong> the phone apps' main data bridge (<code>Playdata</code>) is in the repository but not in the built phone projects, so I can't say from the code how much of sync works there. I would run them before porting this part.</p>
+<h2>Settings and appearance</h2>
+<div class="scroll"><table>
+<tr><th>Feature</th><th>Mac</th><th>Web</th><th>Phone and tablet</th></tr>
+<tr><td>15 themes plus System, changed live</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Show completed, keep completed in place, partly shown count, centred content</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Date format, time zone, first hour of the day, weekends</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Load sample data, delete all data</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+<tr><td>Zoom, with ⌘+, ⌘− and ⌘0</td><td>Yes</td><td>Yes</td><td>No</td></tr>
+<tr><td>Open maximised, or at the last size and place</td><td>Yes</td><td>No</td><td>No</td></tr>
+<tr><td>View menu</td><td>Yes</td><td>No</td><td>No</td></tr>
+<tr><td>Any colour, from the system picker</td><td>Yes</td><td>Yes</td><td>Preset colours</td></tr>
+</table></div>
+<h2>Not real today</h2>
+<p>These appear in Settings but do nothing, so I would leave them out unless you want them built:</p>
+<ul>
+<li>The Account page, which shows made-up details</li>
+<li>Automatic backups and the last backup time</li>
+<li>Connecting Apple or Google Calendar, and the other integrations</li>
+<li>Confirm before deleting</li>
+<li>The hidden pages: Desktop, Subscription, Sidebar, Quick Add, Productivity, Reminders, Notifications and Integrations</li>
+</ul>
+<p>Repeating to-dos and reminders don't exist in Tally today either.</p>
+</main></body></html>

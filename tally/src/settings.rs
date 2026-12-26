@@ -1,0 +1,76 @@
+//! Tally's settings and the pages they are changed on.
+
+use dotts_shell::icons::FileIcon;
+use dotts_shell::settings;
+use gpui_kit::component::Icon;
+use gpui_kit::component::setting::{NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage};
+use gpui_kit::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tally {
+    /// Finished to-dos stay in their project.
+    pub show_completed: bool,
+    /// They stay where they were, not under the open ones.
+    pub keep_completed_in_place: bool,
+    /// The page's words in a column down the middle.
+    pub centered_content: bool,
+    /// The hour a day begins; before it, it is still yesterday.
+    pub day_start_hour: u32,
+    /// The areas folded away in the lists.
+    pub folded_areas: Vec<String>,
+}
+
+impl Default for Tally {
+    fn default() -> Self {
+        Tally { show_completed: true, keep_completed_in_place: false, centered_content: false, day_start_hour: 0, folded_areas: Vec::new() }
+    }
+}
+
+impl settings::Section for Tally {}
+
+pub fn current() -> Tally {
+    settings::current()
+}
+
+/// The moment the lists are worked out for.
+pub fn now() -> tally_core::dates::Now {
+    let mut now = tally_core::dates::Now::local();
+    let start = settings::with(|s: &Tally| s.day_start_hour);
+    if now.minutes < start * 60 {
+        now.today = tally_core::dates::add_days(&now.today, -1);
+    }
+    now
+}
+
+pub fn register_pages() {
+    dotts_shell::settings_window::register_page("general", general);
+    dotts_shell::settings_window::register_page("appearance", appearance);
+}
+
+fn switch(title: &'static str, about: &'static str, get: fn(&Tally) -> bool, set: fn(&mut Tally, bool)) -> SettingItem {
+    SettingItem::new(title, SettingField::switch(move |_| settings::with(get), move |on, cx| settings::update::<Tally>(cx, |s| set(s, on)))).description(about)
+}
+
+fn general() -> SettingPage {
+    let hours = NumberFieldOptions { min: 0., max: 12., step: 1. };
+    SettingPage::new("General").icon(Icon::new(FileIcon("sliders-horizontal"))).groups([
+        SettingGroup::new().title("Finished to-dos").items([
+            switch("Show in projects", "Finished to-dos stay in their project, crossed out.", |s| s.show_completed, |s, on| s.show_completed = on),
+            switch("Keep in place", "They stay where they were instead of moving below the open ones.", |s| s.keep_completed_in_place, |s, on| s.keep_completed_in_place = on),
+        ]),
+        SettingGroup::new().title("Days").items([SettingItem::new(
+            "Day starts at",
+            SettingField::number_input(hours, |_| settings::with(|s: &Tally| f64::from(s.day_start_hour)), |hour, cx| settings::update::<Tally>(cx, |s| s.day_start_hour = hour.clamp(0., 12.) as u32)),
+        )
+        .description("The hour Today becomes tomorrow, for late nights.")]),
+    ])
+}
+
+fn appearance() -> SettingPage {
+    SettingPage::new("Appearance").icon(Icon::new(FileIcon("palette"))).groups([
+        SettingGroup::new().items([switch("Centre the page", "Lists in a column down the middle of a wide window.", |s| s.centered_content, |s, on| s.centered_content = on)]),
+        SettingGroup::new().items([SettingItem::new("Theme", dotts_shell::settings_window::theme_field()).layout(Axis::Vertical)]),
+    ])
+}

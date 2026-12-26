@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tally in Rust: the plan</title>
+<style>
+:root{--bg:#fff;--fg:#1c1d1f;--soft:#5c6066;--line:#e3e6ea;--fill:#f6f7f9;--link:#1f62d0}
+@media(prefers-color-scheme:dark){:root{--bg:#1b1d21;--fg:#f1f3f5;--soft:#b7bcc4;--line:#33373d;--fill:#23262b;--link:#7fb0ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:860px;margin:0 auto;padding:40px 20px 72px}
+h1{font-size:28px;line-height:1.2;margin:0 0 8px}
+h2{font-size:20px;margin:40px 0 8px}
+p{margin:8px 0}.soft{color:var(--soft)}
+a{color:var(--link)}
+code{font:13px ui-monospace,Menlo,monospace;background:var(--fill);padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}
+.scroll{overflow-x:auto;margin:12px 0}
+table{border-collapse:collapse;width:100%;min-width:560px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px 9px 0;border-bottom:1px solid var(--line)}
+th{font-size:13px;color:var(--soft);font-weight:600}
+li{margin:6px 0}
+</style>
+</head>
+<body><main>
+<h1>Tally in Rust: Mac, web, iPhone, iPad and Android</h1>
+<p class="soft">26 December 2026, second version. Based on Tally at commit <code>8a26244</code> and dotts-kit at <code>kit-1.0.0-r5</code>. No Tally or kit code has been changed.</p>
+<p>The kit can reach every platform Tally ships on. dotts-shell compiles for the Mac and the web as it is. It doesn't compile for iPhone or Android yet. One dependency stops it, and it also has no phone layout, which is the larger job.</p>
+<p>Every feature to carry over is in <a href="gpui-features.html">the feature list</a>.</p>
+<p><a href="#platforms">Platforms</a> · <a href="#kit">Kit changes</a> · <a href="#replaced">What goes and what stays</a> · <a href="#order">Order of work</a> · <a href="#decisions">Decisions</a></p>
+<h2 id="platforms">What each platform needs</h2>
+<p>I compiled a small throwaway app that opens the shell's stock window for each target, on Rust 1.100.1. This checks that it compiles. I haven't run it on any of them.</p>
+<div class="scroll"><table>
+<tr><th>Platform</th><th>dotts-shell at r5</th><th>What it needs</th></tr>
+<tr><td><strong>Mac</strong></td><td>Compiles</td><td>Nothing beyond the setup in your brief.</td></tr>
+<tr><td><strong>Web</strong><br><code>wasm32-unknown-unknown</code></td><td>Compiles</td><td><code>RUSTC_BOOTSTRAP=wasm_thread</code>, the <code>getrandom</code> browser setting, the matching <code>wasm-bindgen</code>, and a bundled font. Draftmattic already ships this way, in <code>scripts/build-web.sh</code>.</td></tr>
+<tr><td><strong>iPhone and iPad</strong><br><code>aarch64-apple-ios</code></td><td>Doesn't compile</td><td>Two more patch lines, <code>gpui_platform_ios</code> and <code>gpui_platform_apple</code>, plus the phone host. I tested the simulator target only.</td></tr>
+<tr><td><strong>Android</strong><br><code>aarch64-linux-android</code></td><td>Doesn't compile</td><td>Two more patch lines, <code>gpui-mobile</code> and <code>gpui_renderer_wgpu</code>, plus the phone host and the Android NDK.</td></tr>
+</table></div>
+<p>On both phones the build stops at the <code>trash</code> crate, which the shell uses to move files to the Trash. In a scratch copy with that crate left out on phones, the shell compiled for both.</p>
+<p>Workmattic's phone apps run on this kit today, but they don't use dotts-shell. Tally would be the first app to put the shell on a phone.</p>
+
+<h2 id="kit">Kit changes Tally needs</h2>
+<p>All are generic, and other apps would get the same defaults as now.</p>
+<div class="scroll"><table>
+<tr><th>Change</th><th>Why</th><th>Needed for</th></tr>
+<tr><td>Tabs that aren't files</td><td>A tab showing Today is lost on restart, and Back skips it (<code>workspace/tabs.rs:439</code>, <code>workspace/history.rs:127</code>).</td><td>Mac, web</td></tr>
+<tr><td>Search over an app's own data</td><td>The search dialog only finds files (<code>search/dialog.rs:424</code>).</td><td>All</td></tr>
+<tr><td>An app's own themes</td><td>The theme list is fixed, so Tally's 15 can't be added.</td><td>All, if you keep them</td></tr>
+<tr><td>Settings kept in the browser</td><td>The shell's web file store is in memory only (<code>fs.rs</code>), so open tabs and the theme are lost when the page reloads.</td><td>Web</td></tr>
+<tr><td><code>trash</code> left out on phones</td><td>It stops the phone builds.</td><td>Phones</td></tr>
+<tr><td><strong>A phone and tablet layout for the shell</strong></td><td>The shell has side panels and a tab strip, and nothing for a small screen. A phone needs one page at a time, back gestures, and Search and Settings as full pages. This is the largest kit change.</td><td>Phones</td></tr>
+<tr><td>The phone host moved into the kit</td><td>Safe areas, keyboard and app start-up live in Workmattic's <code>platform/mattic-phone</code>, outside dotts-kit.</td><td>Phones</td></tr>
+<tr><td>Links on Android</td><td>Opening a web link only writes a log line (<code>gpui-mobile/src/android/platform.rs:1145</code>).</td><td>Android</td></tr>
+<tr><td>Window size remembered, and zoom</td><td>Tally has both today.</td><td>Mac; zoom on web too</td></tr>
+</table></div>
+<p>One loss to know about: the kit's iOS platform has no VoiceOver support yet, and React Native apps get it largely for free. Workmattic's parity plan sizes that as a large job.</p>
+
+<h2 id="replaced">What goes and what stays</h2>
+<ul>
+<li><strong>The shell replaces</strong> the Wails window, title strip, sidebar frame, search screen and settings sheet, and adds tabs, split view, back and forward.</li>
+<li><strong>Tally's own screens are rebuilt</strong> on kit components: the lists panel, list and project pages, to-do details, accounts and teams. I found no board or timeline widget in the kit, so those two would be Tally's own.</li>
+<li><strong>The sync server stays in Go.</strong> It is a separate program, and old and new apps can use it side by side while the port is under way.</li>
+<li><strong>The Expo, Wails and phone projects are removed</strong> platform by platform, each once its Rust version covers the feature list.</li>
+<li><strong>Your data</strong> in <code>~/Library/Application Support/ThingsClone</code> is imported, not moved. Checks use a scratch folder.</li>
+</ul>
+
+<h2 id="order">Order of work</h2>
+<ol>
+<li><strong>Shared base.</strong> The data and sync code, with tests, and the first two kit changes on their own branch.</li>
+<li><strong>Mac.</strong> Lists, projects, to-do details, search and settings, then calendars, board, timeline, accounts and teams. The first screenshot comes early in this step.</li>
+<li><strong>Web.</strong> The same screens in the browser, with data and settings kept there. I would compile for the web from the first week, so nothing is built that can't run there.</li>
+<li><strong>iPhone, iPad and Android.</strong> The shell's phone layout, then Tally's phone screens.</li>
+</ol>
+
+<h2 id="decisions">Decisions</h2>
+<p>Two of these recommendations changed now that all platforms and all features are in scope.</p>
+<ol>
+<li><strong>Port the Go data engine to Rust?</strong> I now recommend yes. Keeping it would mean a different Go bridge on the Mac, the web and the phones. In Rust it is one library in all of them. The code to port is about 3,300 lines. The risk is that it must match the server exactly, so I would test it against the Go version. It needs a Rust library compatible with Yjs, the note format Tally uses, and I haven't tested one yet.</li>
+<li><strong>Keep Tally's 15 themes?</strong> I now recommend yes, because you asked for every feature. That needs the themes change in the kit.</li>
+<li><strong>Mac first, then web, then phones?</strong> I still recommend this. The phones wait on the shell's phone layout, and the other two don't.</li>
+</ol>
+</main></body></html>
