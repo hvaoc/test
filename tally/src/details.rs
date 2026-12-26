@@ -20,7 +20,7 @@ use tally_core::lists;
 use tally_core::model::{Status, Task};
 
 use crate::book::{self, change, library};
-use crate::{looks, menus, settings};
+use crate::{looks, menus, settings, team};
 
 pub const DETAILS: Panel = Panel("details");
 
@@ -38,6 +38,11 @@ pub struct Details {
     when: Entity<CalendarState>,
     deadline: Entity<CalendarState>,
     picking: Option<Picking>,
+    /// The notes the field was last given, for what others write meanwhile
+    /// to be told from what is typed.
+    base: Vec<u8>,
+    /// Where I was last said to write.
+    caret: Option<usize>,
     /// Typed and not kept yet.
     typed: (bool, bool),
     saving: Option<gpui_kit::Task<()>>,
@@ -48,6 +53,21 @@ pub struct Details {
 enum Picking {
     When,
     Deadline,
+}
+
+fn from_utf16(text: &str, at: usize) -> usize {
+    text.char_indices().scan(0, |units, (byte, c)| (*units < at).then(|| (*units += c.len_utf16(), byte + c.len_utf8()).1)).last().unwrap_or(0)
+}
+
+/// Where the place `at` in `before` is in `now`: with the words it was
+/// among, wherever others wrote.
+fn moved(at: usize, before: &str, now: &str) -> usize {
+    let start: usize = before.chars().zip(now.chars()).take_while(|(a, b)| a == b).map(|(c, _)| c.len_utf8()).sum();
+    if at <= start {
+        return at;
+    }
+    let end: usize = before[start..].chars().rev().zip(now[start..].chars().rev()).take_while(|(a, b)| a == b).map(|(c, _)| c.len_utf8()).sum();
+    if at >= before.len() - end { now.len() - (before.len() - at) } else { now.len() - end }
 }
 
 fn civil(day: Option<&str>) -> Date {
@@ -83,7 +103,7 @@ impl Details {
                     event,
                     |id, words, cx| {
                         let Some(whole) = library(cx).task(id).cloned() else { return };
-                        change(cx, |l| l.add_task(|t| (t.title, t.parent_id, t.project_id, t.area_id) = (words.into(), Some(whole.id), whole.project_id, whole.area_id)));
+                        book::add(cx, |l| l.add_task(|t| (t.title, t.parent_id, t.project_id, t.area_id) = (words.into(), Some(whole.id), whole.project_id, whole.area_id)));
                     },
                     window,
                     cx,
@@ -112,10 +132,17 @@ impl Details {
                 this.picked(*date, |task, day| task.deadline = day, cx);
             }),
             cx.observe_in(&book::book(cx), window, |this, _, window, cx| this.follow(window, cx)),
+            cx.observe_in(&note, window, |this, _, window, cx| this.say_caret(window, cx)),
+            cx.observe(&team::team(cx), |_, _, cx| cx.notify()),
             // Its tab closed, or another to-do chosen, with words not kept yet.
-            cx.on_release(|this, cx| this.save(cx)),
+            cx.on_release(|this, cx| {
+                this.save(cx);
+                team::team(cx).update(cx, |team, _| team.look_away(&this.id));
+            }),
         ];
-        Details { id, title, note, check, part, tag, when, deadline, picking: None, typed: (false, false), saving: None, _subscriptions: subscriptions }
+        team::team(cx).update(cx, |team, cx| team.look_at(&id, cx));
+        let base = library(cx).note_base(&id).unwrap_or_default();
+        Details { id, title, note, check, part, tag, when, deadline, picking: None, base, caret: None, typed: (false, false), saving: None, _subscriptions: subscriptions }
     }
 
     /// As if typed, for the tests.
@@ -124,6 +151,16 @@ impl Details {
         self.title.update(cx, |field, cx| field.set_value(title.to_string(), window, cx));
         self.note.update(cx, |field, cx| field.set_value(note.to_string(), window, cx));
         self.typed = (true, true);
+    }
+
+    #[cfg(test)]
+    pub fn words(&self, cx: &App) -> String {
+        self.note.read(cx).value().to_string()
+    }
+
+    #[cfg(test)]
+    pub fn keep(&mut self, cx: &mut Context<Self>) {
+        self.save(cx);
     }
 
     fn typing(&mut self, event: &InputEvent, mark: fn(&mut (bool, bool)), cx: &mut Context<Self>) {
@@ -148,7 +185,12 @@ impl Details {
         }
         if note {
             let words = self.note.read(cx).value().to_string();
-            change(cx, |l| l.set_note(&self.id, &words));
+            let base = std::mem::take(&mut self.base);
+            match change(cx, |l| l.edit_note(&self.id, &base, &words)) {
+                // What others wrote is given to the field by `follow`.
+                Some(now) if now == words => self.base = library(cx).note_base(&self.id).unwrap_or_default(),
+                _ => self.base = base,
+            }
         }
     }
 
@@ -176,6 +218,17 @@ impl Details {
         if !self.typed.0 && self.title.read(cx).value() != task.title {
             self.title.update(cx, |title, cx| title.set_value(task.title.clone(), window, cx));
         }
+        if !self.typed.1 && let Ok(now) = library(cx).note(&self.id) {
+            let shown = self.note.read(cx).value().to_string();
+            if shown != now {
+                self.note.update(cx, |note, cx| {
+                    let selected = note.selected_range();
+                    note.set_value(now.clone(), window, cx);
+                    note.set_selections(vec![(moved(selected.start, &shown, &now)..moved(selected.end, &shown, &now), false)], cx);
+                });
+            }
+            self.base = library(cx).note_base(&self.id).unwrap_or_default();
+        }
         for (calendar, day) in [(&self.when, task.day()), (&self.deadline, task.deadline.as_deref())] {
             let date = civil(day);
             if calendar.read(cx).date() != date {
@@ -183,6 +236,58 @@ impl Details {
             }
         }
         cx.notify();
+    }
+
+    /// Tell the others where in the notes I write.
+    fn say_caret(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let note = self.note.read(cx);
+        let caret = note.focus_handle(cx).is_focused(window).then(|| note.value().get(..note.cursor()).map_or(0, |before| before.encode_utf16().count()));
+        if caret != self.caret {
+            self.caret = caret;
+            team::team(cx).read(cx).i_am(Some(&self.id), caret);
+        }
+    }
+
+    /// The others who have this to-do open.
+    fn others(&self, cx: &App) -> Option<Div> {
+        let there = team::team(cx).read(cx).at(&self.id);
+        let names: Vec<&str> = there.iter().map(|p| p.user.as_str()).collect();
+        let words = match names.as_slice() {
+            [] => return None,
+            [one] if there[0].cursor.is_some() => format!("{one} is writing in the notes"),
+            [one] => format!("{one} is here too"),
+            [first, second] => format!("{first} and {second} are here too"),
+            [first, rest @ ..] => format!("{first} and {} others are here too", rest.len()),
+        };
+        Some(h_flex().gap_2().child(h_flex().gap_1().children(there.iter().take(4).map(|p| crate::workspaces::face(&p.user, &p.color, cx).xsmall()))).child(div().text_xs().text_color(cx.theme().muted_foreground).child(words)))
+    }
+
+    /// The others' carets, over the notes.
+    fn carets(&self, cx: &App) -> impl IntoElement + use<> {
+        let there: Vec<(usize, SharedString, Hsla)> = team::team(cx).read(cx).at(&self.id).into_iter().filter_map(|p| Some((p.cursor?, p.user.into(), team::colour(&p.color, cx)))).collect();
+        let note = self.note.clone();
+        let font = cx.theme().font_family.clone();
+        canvas(
+            |_, _, _| {},
+            move |_, (), window, cx| {
+                let words = note.read(cx).value().to_string();
+                for (at, name, colour) in there {
+                    // Under white words, whatever the hue.
+                    let under = Hsla { l: 0.36, ..colour };
+                    let colour = team::readable(colour, cx);
+                    let at = from_utf16(&words, at);
+                    let Some(place) = note.read(cx).range_to_bounds(&(at..at)) else { continue };
+                    window.paint_quad(fill(Bounds::new(place.origin, size(px(2.), place.size.height)), colour));
+                    let run = TextRun { len: name.len(), font: gpui_kit::font(font.clone()), color: gpui_kit::white(), background_color: None, underline: None, strikethrough: None };
+                    let line = window.text_system().shape_line(name, px(10.), &[run], None);
+                    let tag = Bounds::new(place.origin - point(px(0.), px(13.)), size(line.width() + px(8.), px(13.)));
+                    window.paint_quad(fill(tag, under).corner_radii(px(3.)));
+                    _ = line.paint(tag.origin + point(px(4.), px(0.)), px(13.), TextAlign::Left, None, window, cx);
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     /// A day's button and what opens under it: the usual days, and a
@@ -244,7 +349,7 @@ impl Details {
 impl Render for Details {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(task) = library(cx).task(&self.id).cloned() else { return div().into_any_element() };
-        let now = settings::now();
+        let (now, locked) = (settings::now(), book::locked(cx));
         let id = task.id.clone();
         let (when, deadline) = (self.day(Picking::When, &task, &now, cx).into_any_element(), self.day(Picking::Deadline, &task, &now, cx).into_any_element());
         let library = library(cx);
@@ -260,13 +365,14 @@ impl Render for Details {
         let toggle = id.clone();
         let words = v_flex()
             .gap_2()
+            .children(self.others(cx))
             .child(
                 h_flex()
                     .gap_2()
                     .child(Checkbox::new("done").large().checked(!task.is_open()).when_some(home_colour, Checkbox::color).on_click(move |_, _, cx| _ = change(cx, |l| l.toggle_task(&toggle))))
-                    .child(Input::new(&self.title).appearance(false).text_lg().font_weight(FontWeight::SEMIBOLD)),
+                    .child(Input::new(&self.title).appearance(false).disabled(locked).text_lg().font_weight(FontWeight::SEMIBOLD)),
             )
-            .child(Textarea::new(&self.note).appearance(false));
+            .child(div().relative().child(Textarea::new(&self.note).appearance(false).disabled(locked)).child(self.carets(cx)));
         let line = |label: &'static str, field: AnyElement| h_flex().gap_2().min_h(px(30.)).child(Self::label(label, cx)).child(field);
         let (for_priority, for_move, for_tags) = (task.clone(), task.clone(), id.clone());
         let priority = Button::new("priority")
@@ -358,5 +464,23 @@ impl Render for Details {
             )
             .child(foot)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+
+    #[test]
+    fn a_caret_stays_with_its_words() {
+        // Before, after and inside what someone else changed.
+        assert_eq!(moved(3, "one two three", "one 2 three"), 3);
+        assert_eq!(moved(13, "one two three", "one 2 three"), 11);
+        assert_eq!(moved(5, "one two three", "one 2 three"), 5);
+        assert_eq!(moved(4, "abcd", "éabcd"), 6);
+        assert_eq!(moved(2, "ab", ""), 0);
+        assert_eq!((from_utf16("🎒 ab", 3), from_utf16("🎒 ab", 0), from_utf16("ab", 9)), (5, 0, 2));
     }
 }

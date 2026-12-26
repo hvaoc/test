@@ -15,6 +15,9 @@ mod rows;
 mod search;
 mod settings;
 mod spot;
+mod team;
+mod account;
+mod workspaces;
 mod themes;
 #[cfg(test)]
 mod window_tests;
@@ -94,6 +97,12 @@ fn workspace(window: &mut Window, cx: &mut App) -> Entity<DocumentWorkspace> {
     let lists_open = dotts_shell::settings::shell(|s| s.sidebar_open);
     let workspace = cx.new(|cx| DocumentWorkspace::new(window, cx));
     cx.set_global(Front(workspace.downgrade()));
+    // Other to-dos altogether: what was in front is not among them.
+    window.subscribe(&book::book(cx), cx, |_, _: &book::Replaced, window, cx| {
+        // Once what was asked for them is over: it may be a page's own.
+        window.defer(cx, |window, cx| show(&spot::Spot::List(tally_core::lists::SmartList::Today), false, window, cx));
+    })
+    .detach();
     // A page brought to the front has the keys, for its list to be
     // moved in: the shell leaves them with the tab that was there, or
     // takes them itself.

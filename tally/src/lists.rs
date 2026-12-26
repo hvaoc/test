@@ -11,7 +11,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::sidebar::{Sidebar, SidebarCollapsible, SidebarGroup, SidebarMenu, SidebarMenuItem};
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tally_core::lists::{self, SmartList};
@@ -34,7 +34,7 @@ struct Lists {
 
 impl Lists {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let subscriptions = vec![cx.observe(&book::book(cx), |_, _, cx| cx.notify()), cx.observe_global::<kept::SettingsGlobal>(|_, cx| cx.notify()), menus::say_failures(window, cx)];
+        let subscriptions = vec![cx.observe(&book::book(cx), |_, _, cx| cx.notify()), cx.observe(&crate::team::team(cx), |_, _, cx| cx.notify()), cx.observe_global::<kept::SettingsGlobal>(|_, cx| cx.notify()), menus::say_failures(window, cx)];
         Lists { _subscriptions: subscriptions }
     }
 }
@@ -181,7 +181,7 @@ impl Render for Lists {
             .child(SidebarGroup::new("Lists").child(smart))
             .child(SidebarGroup::new("Projects").suffix(add).child(filed))
             .when(!state.views.is_empty(), |this| this.child(SidebarGroup::new("Views").child(views)))
-            .when_some(trouble, |this, trouble| this.footer(Alert::error("trouble", trouble)));
+            .footer(v_flex().w_full().gap_2().children(trouble.map(|trouble| Alert::error("trouble", trouble))).child(crate::workspaces::foot(cx)));
         div().size_full().child(sidebar)
     }
 }

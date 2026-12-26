@@ -121,6 +121,7 @@ impl Page {
         let adding = cx.new(|cx| InputState::new(window, cx).placeholder("New To-Do"));
         let subscriptions = vec![
             cx.observe(&book::book(cx), |this: &mut Self, _, cx| this.refresh(cx)),
+            cx.observe(&crate::team::team(cx), |_: &mut Self, _, cx| cx.notify()),
             cx.observe_global_in::<kept::SettingsGlobal>(window, |this: &mut Self, window, cx| this.lay_out(window, cx)),
             cx.subscribe_in(&cx.entity(), window, |this: &mut Self, _, chosen: &Chosen, window, cx| this.select(&chosen.0, window, cx)),
             cx.subscribe_in(&adding, window, |this: &mut Self, field, event: &InputEvent, window, cx| {
@@ -243,6 +244,18 @@ impl Page {
         self.refresh(cx);
     }
 
+    /// Deleted, here or by someone else, or left behind in another
+    /// workspace.
+    fn gone(&self, cx: &App) -> bool {
+        let library = library(cx);
+        match &self.spot {
+            Spot::List(_) => false,
+            Spot::Project(id) => library.project(id).is_none(),
+            Spot::Area(id) => library.area(id).is_none(),
+            Spot::View(id) => library.view(id).is_none(),
+        }
+    }
+
     /// Nothing is added by hand to what is done, deleted, late or searched for.
     fn takes_new(&self) -> bool {
         !matches!(self.spot, Spot::List(SmartList::Logbook | SmartList::Trash | SmartList::Overdue | SmartList::Anytime) | Spot::View(_))
@@ -255,7 +268,7 @@ impl Page {
         }
         let mut filed = Task::default();
         file(&self.spot, &mut filed, &self.now, cx);
-        change(cx, |library| library.add_task(|task| (task.title, task.when, task.project_id, task.area_id) = (title, filed.when, filed.project_id, filed.area_id)));
+        book::add(cx, |library| library.add_task(|task| (task.title, task.when, task.project_id, task.area_id) = (title, filed.when, filed.project_id, filed.area_id)));
         field.update(cx, |field, cx| field.set_value("", window, cx));
     }
 
@@ -405,6 +418,10 @@ impl Page {
             let late = !done && (self.now.is_past(day) || self.now.is_today(day));
             let colour = if late { looks::late() } else { muted };
             about.push(small("hourglass", dates::relative(day, &self.now), colour).text_color(colour).into_any_element());
+        }
+        if let Some((user, colour)) = crate::team::team(cx).read(cx).added_by(&task.id) {
+            let colour = crate::team::colour(colour, cx);
+            about.push(h_flex().gap_1().px_1p5().rounded_full().border_1().border_color(colour).child(div().size(px(6.)).rounded_full().bg(colour)).child(format!("added by {user}")).into_any_element());
         }
         about.extend(task.tags.iter().map(|tag| Tag::secondary().small().child(tag.clone()).into_any_element()));
 
@@ -585,7 +602,8 @@ impl Focusable for Page {
 
 impl Render for Page {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let laid = self.shown.view();
+        let gone = self.gone(cx);
+        let laid = self.shown.view().filter(|_| !gone);
         let centred = kept::with(|s: &settings::Tally| s.centered_content);
         let column = |this: Div| this.w_full().when(centred, |this| this.max_w(px(COLUMN)).mx_auto());
         let rows = list(self.list.clone(), cx.processor(move |this, at, window, cx| {
@@ -621,8 +639,8 @@ impl Render for Page {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(if laid.is_some() { div().w_full() } else { column(div()) }.child(self.header(cx)))
-            .when(self.takes_new() && laid.is_none(), |this| {
+            .when(!gone, |this| this.child(if laid.is_some() { div().w_full() } else { column(div()) }.child(self.header(cx))))
+            .when(self.takes_new() && laid.is_none() && !book::locked(cx) && !gone, |this| {
                 this.child(column(div()).child(div().px_6().pb_1().child(Input::new(&self.adding).appearance(false).prefix(Icon::new(FileIcon("plus")).size(px(16.)).text_color(cx.theme().muted_foreground)))))
             })
             .child(div().id("rows").flex_1().min_h_0()
@@ -632,6 +650,8 @@ impl Render for Page {
                 .map(|this| {
                 if let Some(laid) = laid {
                     this.pt_2().child(laid)
+                } else if gone {
+                    this.child(Empty::new().child(EmptyHeader::new().title(EmptyTitle::new().child("Not here any more")).description(EmptyDescription::new().child("It was deleted, or is in another workspace."))))
                 } else if self.rows.is_empty() {
                     this.child(Empty::new().child(EmptyHeader::new().title(EmptyTitle::new().child("Nothing here")).description(EmptyDescription::new().child(empty(&self.spot)))))
                 } else {

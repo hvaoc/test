@@ -7,7 +7,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use dotts_shell::workspace::DocumentWorkspace;
 use dotts_shell::workspace::prelude::*;
-use gpui::{Bounds, Entity, Focusable as _, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
+use dotts_shell::Content as _;
+use gpui::{AppContext as _, Bounds, Entity, Focusable as _, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
 use tally_core::lists::SmartList;
 use tally_core::model::{Status, when};
 
@@ -347,7 +348,7 @@ fn settings_opens_over_the_window(cx: &mut TestAppContext) {
     run.cx.dispatch_action(dotts_shell::actions::OpenSettings);
     run.cx.run_until_parked();
     assert!(run.cx.update(|window, cx| gpui_kit::component::WindowExt::has_active_dialog(window, cx)));
-    assert_eq!(dotts_shell::settings_window::pages(), ["general", "appearance"]);
+    assert_eq!(dotts_shell::settings_window::pages(), ["general", "appearance", "account", "workspaces"]);
 }
 
 #[gpui::test]
@@ -362,4 +363,108 @@ fn every_theme_of_tallys_can_be_worn(cx: &mut TestAppContext) {
         });
         run.cx.run_until_parked();
     }
+}
+
+#[path = "../core/tests/common/mod.rs"]
+mod server;
+
+impl Run {
+    /// Let the window, the server and the clock go on until `done`.
+    fn until(&mut self, what: &str, done: impl Fn(&gpui::App) -> bool) {
+        for _ in 0..100 {
+            self.cx.executor().advance_clock(std::time::Duration::from_millis(200));
+            self.cx.run_until_parked();
+            if self.cx.update(|_, cx| done(cx)) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+        panic!("never: {what}");
+    }
+}
+
+/// One in the window, and one at another device, through the real server.
+#[gpui::test]
+#[ignore = "needs Go and things3-clone"]
+fn signs_in_and_keeps_in_step(cx: &mut TestAppContext) {
+    use tally_core::net::Http;
+    use tally_core::sync::{self, Role, Trouble};
+
+    use crate::account::AccountView;
+    use crate::team::{Going, team};
+
+    let server = server::server();
+    cx.executor().allow_parking();
+    let mut run = run(cx);
+    let titles = |cx: &gpui::App| library(cx).state().tasks.iter().map(|t| t.title.clone()).collect::<Vec<_>>();
+    let samples = run.cx.update(|_, cx| titles(cx).len());
+
+    // Wrong at first, and said; then a new account, with what is here.
+    let page = run.cx.update(|window, cx| cx.new(|cx| AccountView::new(window, cx)));
+    let url = server.url.clone();
+    run.cx.update(|window, cx| page.update(cx, |page, cx| page.fill_in(&url, "ann", None, "test-only-1", window, cx)));
+    run.until("the refusal", |cx| page.read(cx).refused().is_some_and(|why| why == "Wrong username or password."));
+    run.cx.update(|window, cx| page.update(cx, |page, cx| page.fill_in(&url, "ann", Some("ann@example.test"), "test-only-1", window, cx)));
+    run.until("signed in", |cx| team(cx).read(cx).account.is_some() && team(cx).read(cx).going == Going::Quiet && library(cx).all_sent().unwrap());
+    assert_eq!(run.cx.update(|_, cx| titles(cx).len()), samples);
+
+    // Her other device has it all, and what it adds is here by itself.
+    let wire = Http::default();
+    let mut account = async_io::block_on(sync::sign_in(&wire, &url, "ann", "test-only-1", None)).unwrap();
+    let mut other = tally_core::Library::in_memory().unwrap();
+    let step = |other: &mut tally_core::Library, account: &sync::Account, open: &[String]| {
+        let (inbox, done) = async_io::block_on(sync::exchange(&wire, account, other.outbox(open).unwrap()));
+        done.unwrap();
+        other.take_in(inbox).unwrap()
+    };
+    step(&mut other, &account, &[]);
+    assert_eq!(other.state().tasks.len(), samples);
+    let id = other.add_task(|t| (t.title, t.when) = ("From the phone".into(), Some(when::TODAY.into()))).unwrap();
+    other.set_note(&id, "one two").unwrap();
+    step(&mut other, &account, &[]);
+    run.until("the phone's to-do", |cx| library(cx).task(&id).is_some());
+
+    // Its notes come when it is opened, and as they are written there; what
+    // is typed here meanwhile stays.
+    let page = run.page();
+    run.cx.update(|window, cx| page.update(cx, |page, cx| page.reveal(Some(&id), None, window, cx)));
+    let details = page.read_with(&run.cx, |page, _| page.details()).unwrap();
+    run.until("the notes", |cx| details.read(cx).words(cx) == "one two");
+    other.set_note(&id, "zero one two").unwrap();
+    run.cx.update(|window, cx| details.update(cx, |details, cx| details.type_over("From my phone", "one two three", window, cx)));
+    step(&mut other, &account, std::slice::from_ref(&id));
+    run.cx.update(|_, cx| details.update(cx, |details, cx| details.keep(cx)));
+    run.until("both", |cx| details.read(cx).words(cx) == "zero one two three" && library(cx).all_sent().unwrap());
+    step(&mut other, &account, std::slice::from_ref(&id));
+    assert_eq!((other.note(&id).unwrap().as_str(), other.task(&id).unwrap().title.as_str()), ("zero one two three", "From my phone"));
+
+    // Someone else's workspace, to look at only.
+    let bob = async_io::block_on(sync::sign_in(&wire, &url, "bob", "test-only-2", Some("bob@example.test"))).unwrap();
+    let mut bobs = tally_core::Library::in_memory().unwrap();
+    bobs.add_task(|t| t.title = "Bob's".into()).unwrap();
+    step(&mut bobs, &bob, &[]);
+    let invite = async_io::block_on(bob.invite(&wire, Role::Viewer, "")).unwrap();
+    let joined = async_io::block_on(account.join(&wire, &invite.url)).unwrap();
+    run.cx.update(|window, cx| crate::team::switch(joined.clone(), window, cx));
+    run.until("Bob's", |cx| titles(cx) == ["Bob's"]);
+    assert_eq!(run.cx.update(|_, cx| change(cx, |l| l.add_task(|t| t.title = "Mine".into()))), None);
+    assert_eq!(run.tabs(), ["Today"]);
+    assert!(run.page().read_with(&run.cx, |page, _| page.details()).is_none());
+
+    // Taken out of it, back to one's own.
+    async_io::block_on(bob.remove(&wire, &account.profile.user_id)).unwrap();
+    run.cx.update(|_, cx| team(cx).update(cx, |team, cx| team.sync(cx)));
+    run.until("one's own again", |cx| library(cx).task(&id).is_some());
+    run.cx.update(|_, cx| team(cx).update(cx, |team, cx| team.sync(cx)));
+    account.token = "gone".into();
+    assert_eq!(async_io::block_on(sync::exchange(&wire, &account, other.outbox(&[]).unwrap())).1, Err(Trouble::SignedOut));
+
+    // The server gone, changes wait here.
+    drop(server);
+    let late = run.cx.update(|_, cx| change(cx, |l| l.add_task(|t| t.title = "Later".into()))).unwrap();
+    run.until("told", |cx| matches!(team(cx).read(cx).going, Going::Stopped(Trouble::Offline(_))));
+    assert!(run.cx.update(|_, cx| library(cx).task(&late).is_some() && !library(cx).all_sent().unwrap()));
+    run.cx.update(|_, cx| team(cx).update(cx, |team, cx| team.sign_out(cx)));
+    run.cx.run_until_parked();
+    assert_eq!(run.cx.update(|_, cx| titles(cx).len()), samples);
 }

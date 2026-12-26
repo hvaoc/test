@@ -49,6 +49,13 @@ pub fn now() -> tally_core::dates::Now {
 pub fn register_pages() {
     dotts_shell::settings_window::register_page("general", general);
     dotts_shell::settings_window::register_page("appearance", appearance);
+    dotts_shell::settings_window::register_page("account", || page("Account", "user", |window, cx| window.use_keyed_state("account-page", cx, crate::account::AccountView::new).into_any_element()));
+    dotts_shell::settings_window::register_page("workspaces", || page("Workspaces", "users", |window, cx| window.use_keyed_state("workspaces-page", cx, crate::workspaces::WorkspacesView::new).into_any_element()));
+}
+
+/// A page that is a view of its own.
+fn page(title: &'static str, icon: &'static str, view: fn(&mut Window, &mut App) -> AnyElement) -> SettingPage {
+    SettingPage::new(title).icon(Icon::new(FileIcon(icon))).groups([SettingGroup::new().items([SettingItem::render(move |_, window, cx| view(window, cx))])])
 }
 
 fn switch(title: &'static str, about: &'static str, get: fn(&Tally) -> bool, set: fn(&mut Tally, bool)) -> SettingItem {

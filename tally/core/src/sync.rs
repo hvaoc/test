@@ -395,15 +395,24 @@ impl Heard {
         let mut state = said["state"].take();
         Some(match said["type"].as_str()? {
             "changed" => Heard::Changed,
-            "presence" => Heard::Here(from, serde_json::from_value(state).ok()?),
+            "presence" => {
+                let mut presence: Presence = serde_json::from_value(state).ok()?;
+                presence.user = tidy(&presence.user);
+                Heard::Here(from, presence)
+            }
             "presence-leave" => Heard::Left(from),
             "activity" if state["kind"] == "added" => {
                 let mut text = |key: &str| serde_json::from_value::<String>(state[key].take()).unwrap_or_default();
-                Heard::Added { task: text("taskId"), user: text("user"), color: text("color") }
+                Heard::Added { task: text("taskId"), user: tidy(&text("user")), color: text("color") }
             }
             _ => return None,
         })
     }
+}
+
+/// A name others gave themselves, for one short line.
+fn tidy(name: &str) -> String {
+    name.chars().filter(|c| !c.is_control()).take(40).collect()
 }
 
 /// Someone's colour, in degrees round the wheel.
@@ -622,6 +631,16 @@ mod tests {
         let mut account = Account::default();
         (account.profile.user_id, account.workspace.id) = ("u1".into(), "../../etc/x".into());
         assert_eq!(account.file_name(), "u1.etcx.db");
+    }
+
+    #[test]
+    fn what_is_heard_is_read_or_left() {
+        assert_eq!(Heard::read(r#"{"type":"changed","version":3}"#), Some(Heard::Changed));
+        let here = Heard::read(r#"{"type":"presence","from":7,"state":{"userId":"u","user":"A\nnn","color":"hsl(3 65% 45%)","taskId":null,"cursor":null}}"#);
+        let Some(Heard::Here(from, presence)) = here else { panic!("not read") };
+        assert_eq!((from.as_str(), presence.user.as_str(), presence.task_id), ("7", "Ann", None));
+        assert_eq!(Heard::read(r#"{"type":"news"}"#), None);
+        assert_eq!(Heard::read("?"), None);
     }
 
     #[test]

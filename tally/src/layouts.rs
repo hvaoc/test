@@ -284,7 +284,7 @@ fn ask(spot: Spot, set: impl Fn(&mut Task, Display, &Now) + 'static, window: &mu
             let mut filed = Task::default();
             crate::page::file(&spot, &mut filed, &now, cx);
             set(&mut filed, display, &now);
-            change(cx, |l| {
+            crate::book::add(cx, |l| {
                 l.add_task(|t| {
                     (t.title, t.when, t.deadline, t.start_minutes) = (name, filed.when, filed.deadline, filed.start_minutes);
                     (t.project_id, t.area_id, t.heading_id, t.priority, t.tags) = (filed.project_id, filed.area_id, filed.heading_id, filed.priority, filed.tags);
