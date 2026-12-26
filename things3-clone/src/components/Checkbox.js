@@ -6,7 +6,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, radius } from '../theme';
+import { colors, radius, themedStyleSheet } from '../theme';
 import { STATUS } from '../store/constants';
 
 const HOVERABLE = Platform.OS === 'web';
@@ -76,10 +76,10 @@ export default function Checkbox({ status = STATUS.OPEN, color, borderColor, onP
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   box: {
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
-});
+}));

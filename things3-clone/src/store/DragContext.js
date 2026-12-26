@@ -3,7 +3,7 @@ import { View, Text, StyleSheet } from 'react-native';
 import Animated, { useSharedValue, useAnimatedStyle } from 'react-native-reanimated';
 import { useTasks } from './TasksContext';
 import { WHEN } from './constants';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 
 // Cross-pane drag state: lets sidebar rows (projects / areas) act as drop
 // targets for a task being dragged in the detail pane. Only mounted in the
@@ -151,7 +151,7 @@ function DragGhost({ apiRef, x, y }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   ghost: {
     position: 'absolute',
     top: 0,
@@ -183,4 +183,4 @@ const styles = StyleSheet.create({
     borderColor: colors.separatorStrong,
   },
   ghostText: { ...typography.body, color: colors.text, flexShrink: 1 },
-});
+}));

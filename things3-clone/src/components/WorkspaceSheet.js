@@ -1,10 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import {
-  Modal, View, Text, TextInput, Pressable, ScrollView, StyleSheet, Platform,
+import { Modal, View, Text, TextInput, Pressable, ScrollView, StyleSheet, Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { useTasks } from '../store/TasksContext';
 import { serverConfig } from '../store/backend';
 import * as api from '../store/teamApi';
@@ -276,7 +275,7 @@ function colorFor(id) {
   return `hsl(${h % 360} 60% 45%)`;
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   container: { flex: 1, backgroundColor: colors.background },
   topBar: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
@@ -313,4 +312,4 @@ const styles = StyleSheet.create({
   linkRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   link: { flex: 1, ...typography.caption, color: colors.accent },
   revoke: { ...typography.caption, color: colors.overdue, fontWeight: '600' },
-});
+}));

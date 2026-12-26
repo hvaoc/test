@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { View, Text, Pressable, StyleSheet, Platform } from 'react-native';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { todayKey } from '../utils/date';
 import { useTasks } from '../store/TasksContext';
 import DayPlanner from './DayPlanner';
@@ -56,7 +56,7 @@ export default function CalendarView({ tasks, project, onOpenTask, onUpdateTask,
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   wrap: { flex: 1, paddingHorizontal: spacing.lg, paddingTop: 0 },
   body: { flex: 1, marginHorizontal: -spacing.lg },
   modeRow: {
@@ -77,4 +77,4 @@ const styles = StyleSheet.create({
   modeBtnActive: { backgroundColor: colors.card },
   modeText: { ...typography.subhead, color: colors.textSecondary },
   modeTextActive: { color: colors.text, fontWeight: '600' },
-});
+}));

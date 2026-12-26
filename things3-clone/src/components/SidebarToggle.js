@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pressable, View, StyleSheet, Platform } from 'react-native';
-import { colors } from '../theme';
+import { colors, themedStyleSheet } from '../theme';
 
 // A small "panel" glyph — a rounded rectangle with a filled left column — used
 // to collapse/expand the sidebar, mirroring the toggle in Todoist/Things.
@@ -20,7 +20,7 @@ export default function SidebarToggle({ onPress, color = colors.textSecondary, s
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   btn: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -35,4 +35,4 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
   },
   panel: { width: 6, height: '100%', opacity: 0.85 },
-});
+}));

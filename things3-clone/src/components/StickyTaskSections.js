@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo } from 'react';
 import { FlatList, View, Text, Pressable, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing, typography } from '../theme';
+import { colors, spacing, typography, themedStyleSheet } from '../theme';
 import { chevronRotate } from '../utils/sections';
 import TaskRow from './TaskRow';
 
@@ -141,7 +141,7 @@ export default function StickyTaskSections({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   list: { flex: 1 },
   header: {
     flexDirection: 'row',
@@ -169,4 +169,4 @@ const styles = StyleSheet.create({
   },
   moreCheckCol: { width: 22, alignItems: 'center' },
   moreText: { ...typography.subhead, fontWeight: '600' },
-});
+}));

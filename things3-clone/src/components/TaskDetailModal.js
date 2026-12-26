@@ -1,6 +1,5 @@
 import React, { useState, useRef } from 'react';
-import {
-  Modal,
+import { Modal,
   View,
   Text,
   TextInput,
@@ -22,7 +21,7 @@ import WhenSheet from './WhenSheet';
 import PrioritySheet from './PrioritySheet';
 import TimeSheet from './TimeSheet';
 import MiniCalendar from './MiniCalendar';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { WHEN, STATUS, PRIORITY_MAP, PRIORITIES } from '../store/constants';
 import { whenShortcuts } from '../utils/whenShortcuts';
 import { relativeLabel } from '../utils/date';
@@ -805,7 +804,7 @@ function TimePicker({ minutes, onChange }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   // Wide layout: fills the content pane (over the list), leaving the sidebar.
   paneOverlay: {
     ...StyleSheet.absoluteFillObject,
@@ -1011,4 +1010,4 @@ const styles = StyleSheet.create({
   },
   stepValue: { ...typography.subhead, color: colors.text, fontVariant: ['tabular-nums'], minWidth: 48, textAlign: 'center' },
   endHint: { ...typography.caption, color: colors.textTertiary, marginLeft: spacing.sm },
-});
+}));

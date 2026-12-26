@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import {
-  View,
+import { View,
   Text,
   Pressable,
   StyleSheet,
@@ -9,7 +8,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import BottomSheet from './BottomSheet';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { useTasks } from '../store/TasksContext';
 
 // Tag picker with inline creation.
@@ -74,7 +73,7 @@ export default function TagSheet({ visible, onClose, selected = [], onChange }) 
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -98,4 +97,4 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: colors.accent, borderColor: colors.accent },
   chipText: { ...typography.callout, color: colors.text },
   chipTextActive: { color: colors.white, fontWeight: '600' },
-});
+}));

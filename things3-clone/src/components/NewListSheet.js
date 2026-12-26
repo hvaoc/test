@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, Pressable, StyleSheet, TextInput, Modal, ScrollView, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import BottomSheet from './BottomSheet';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { PROJECT_COLORS } from '../store/constants';
 import { useTasks } from '../store/TasksContext';
 import EmojiPicker from './EmojiPicker';
@@ -195,7 +195,7 @@ function SegBtn({ label, active, onPress, testID }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   segment: {
     flexDirection: 'row',
     backgroundColor: colors.surfaceMuted,
@@ -297,4 +297,4 @@ const styles = StyleSheet.create({
   },
   createBtnDisabled: { opacity: 0.4 },
   createText: { ...typography.body, color: colors.white, fontWeight: '600' },
-});
+}));

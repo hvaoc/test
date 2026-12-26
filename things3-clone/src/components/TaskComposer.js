@@ -1,7 +1,7 @@
 import React, { useState, useRef } from 'react';
 import { View, Text, TextInput, Pressable, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { WHEN, PRIORITY_MAP } from '../store/constants';
 import { relativeLabel } from '../utils/date';
 import WhenSheet from './WhenSheet';
@@ -163,7 +163,7 @@ export default function TaskComposer({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   card: {
     marginHorizontal: spacing.lg,
     marginVertical: spacing.xs,
@@ -234,4 +234,4 @@ const styles = StyleSheet.create({
   },
   addDisabled: { opacity: 0.5 },
   addText: { ...typography.subhead, color: colors.white, fontWeight: '600' },
-});
+}));

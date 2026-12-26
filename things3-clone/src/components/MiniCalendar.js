@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import {
   todayKey,
   keyToDate,
@@ -98,7 +98,7 @@ export default function MiniCalendar({ selected, onSelect }) {
 
 const CELL = `${100 / 7}%`;
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   wrap: { paddingHorizontal: spacing.sm },
   header: {
     flexDirection: 'row',
@@ -141,4 +141,4 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent,
   },
   dayText: { ...typography.callout, color: colors.text },
-});
+}));

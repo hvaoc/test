@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import {
-  Modal,
+import { Modal,
   View,
   Text,
   TextInput,
@@ -20,7 +19,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { PRIORITY_MAP, WHEN } from '../store/constants';
 import { relativeLabel } from '../utils/date';
 import { useTasks } from '../store/TasksContext';
@@ -319,7 +318,7 @@ export default function QuickAddComposer({ visible, onClose, onAdd, onExpand, de
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   overlay: { position: 'absolute', left: 0, right: 0 },
   // Roomy so the whole strip is an easy drag target (down = dismiss, up = expand).
   grabWrap: { alignItems: 'center', paddingTop: spacing.xs, paddingBottom: spacing.md },
@@ -382,4 +381,4 @@ const styles = StyleSheet.create({
   },
   footer: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   footerText: { ...typography.caption, color: colors.textSecondary },
-});
+}));

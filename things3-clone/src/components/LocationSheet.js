@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, TextInput, Pressable, ActivityIndicator, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import BottomSheet from './BottomSheet';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 
 // Free geocoding autocomplete via Photon (photon.komoot.io) — OpenStreetMap-based,
 // no API key, CORS-enabled, so it works on native AND the WKWebView desktop/web
@@ -125,7 +125,7 @@ export default function LocationSheet({ visible, onClose, value, onChange }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -155,4 +155,4 @@ const styles = StyleSheet.create({
   },
   resultText: { flex: 1, ...typography.body, color: colors.text },
   attribution: { ...typography.caption, color: colors.textTertiary, marginTop: spacing.sm, paddingHorizontal: spacing.xs },
-});
+}));

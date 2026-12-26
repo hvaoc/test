@@ -3,7 +3,7 @@ import { View, Text, Pressable, TextInput, ScrollView, FlatList, StyleSheet, Pla
 import { Ionicons } from '@expo/vector-icons';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useSharedValue, useAnimatedStyle, runOnJS } from 'react-native-reanimated';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { WHEN, STATUS } from '../store/constants';
 import { todayKey, keyToDate, MONTHS, WEEKDAYS_SHORT } from '../utils/date';
 import DayPeekModal from './DayPeekModal';
@@ -415,7 +415,7 @@ function Draggable({ task, ctx, onOpen, style, children }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   root: { flex: 1, paddingLeft: spacing.lg },
   fill: { ...(Platform.OS === 'web' ? { cursor: 'pointer' } : null) },
   toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', paddingRight: spacing.lg, paddingTop: spacing.xs, marginBottom: spacing.sm },
@@ -468,4 +468,4 @@ const styles = StyleSheet.create({
   ghost: { position: 'absolute', top: 0, left: 0, zIndex: 1000, flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: 220, paddingVertical: 5, paddingHorizontal: spacing.sm, borderRadius: radius.sm, backgroundColor: colors.background, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.separatorStrong, shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 12, shadowOffset: { width: 0, height: 6 }, elevation: 6 },
   ghostDot: { width: 8, height: 8, borderRadius: 4 },
   ghostText: { ...typography.caption, color: colors.text, flexShrink: 1 },
-});
+}));

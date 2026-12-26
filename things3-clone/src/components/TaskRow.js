@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, Pressable, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Checkbox from './Checkbox';
-import { colors, spacing, typography } from '../theme';
+import { colors, spacing, typography, themedStyleSheet } from '../theme';
 
 // Roomier, easier-to-hit task rows on the phone only; desktop/web stay compact
 // (both report Platform 'web').
@@ -228,7 +228,7 @@ export default function TaskRow({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   row: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -279,4 +279,4 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
   },
   tagText: { ...typography.caption, color: colors.textSecondary },
-});
+}));

@@ -3,7 +3,7 @@ import { View, Text, Pressable, ScrollView, FlatList, StyleSheet, Platform } fro
 import { Ionicons } from '@expo/vector-icons';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useSharedValue, useAnimatedStyle, runOnJS } from 'react-native-reanimated';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { WHEN, STATUS } from '../store/constants';
 import { useTasks } from '../store/TasksContext';
 import { selectSubtasks } from '../store/selectors';
@@ -442,7 +442,7 @@ function Bar({ task, span, color, progress, ctx, onOpen }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   container: { flex: 1 },
   toolbar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.lg, paddingBottom: spacing.sm },
   zoomRow: { flexDirection: 'row', backgroundColor: colors.separator, borderRadius: 8, padding: 2, gap: 2 },
@@ -536,4 +536,4 @@ const styles = StyleSheet.create({
   },
   empty: { padding: spacing.xl, alignItems: 'center' },
   emptyText: { ...typography.body, color: colors.textTertiary },
-});
+}));

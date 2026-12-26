@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import {
-  View,
+import { View,
   Text,
   Pressable,
   ScrollView,
@@ -14,7 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ScrollCalendar from './ScrollCalendar';
 import TimeSheet from './TimeSheet';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { WHEN } from '../store/constants';
 import { longLabel } from '../utils/date';
 import { whenShortcuts } from '../utils/whenShortcuts';
@@ -207,7 +206,7 @@ export default function WhenSheet({ visible, onClose, value, onChange, timeInfo 
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   fill: { flex: 1, justifyContent: 'flex-end' },
   scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.45)' },
   sheet: {
@@ -270,4 +269,4 @@ const styles = StyleSheet.create({
   },
   timeLabel: { flex: 1, ...typography.body, color: colors.text },
   timeValue: { ...typography.body, color: colors.textSecondary },
-});
+}));

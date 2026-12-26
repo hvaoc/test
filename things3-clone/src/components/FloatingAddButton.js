@@ -1,7 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors } from '../theme';
+import { colors, themedStyleSheet } from '../theme';
 
 // The Things "Magic Plus" button. In the real app you drag it; here a tap
 // creates a new to-do in the current list.
@@ -23,7 +23,7 @@ export default function FloatingAddButton({ onPress, bottom = 24 }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   fab: {
     position: 'absolute',
     right: 22,
@@ -43,4 +43,4 @@ const styles = StyleSheet.create({
       android: { elevation: 6 },
     }),
   },
-});
+}));

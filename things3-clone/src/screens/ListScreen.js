@@ -1,6 +1,5 @@
 import React, { useMemo, useState, useRef, useLayoutEffect } from 'react';
-import {
-  View,
+import { View,
   Text,
   ScrollView,
   Pressable,
@@ -12,7 +11,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSharedValue } from 'react-native-reanimated';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet, useThemeVersion } from '../theme';
 import { SMART_LIST_MAP, WHEN, STATUS } from '../store/constants';
 import { useTasks, newTask } from '../store/TasksContext';
 import {
@@ -355,6 +354,7 @@ export default function ListScreen({
   onToggleSidebar,
   sidebarVisible,
 }) {
+  useThemeVersion(); // re-render live on theme change (native); first + unconditional so hook order stays stable across the branches below
   // Search and Custom Views are distinct selections that render their own
   // screens. The detail pane remounts per selection (SplitView keys on the
   // selection), so branching here — before this screen's hooks — keeps hook
@@ -1723,7 +1723,7 @@ function EmptyState({ listId }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   container: { flex: 1, backgroundColor: colors.background },
   // Fixed sticky section-header bar for the drag lists. Pinned just under the
   // 36px nav bar (absolute `top` is measured from the container's padding box,
@@ -1839,4 +1839,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
   },
   sectionPageTitle: { ...typography.largeTitle, color: colors.text, marginBottom: spacing.md },
-});
+}));

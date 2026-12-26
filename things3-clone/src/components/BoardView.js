@@ -3,7 +3,7 @@ import { View, Text, Pressable, ScrollView, FlatList, StyleSheet, Platform } fro
 import { Ionicons } from '@expo/vector-icons';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useSharedValue, useAnimatedStyle, runOnJS } from 'react-native-reanimated';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { PRIORITIES, PRIORITY_MAP, STATUS, WHEN } from '../store/constants';
 import { byOrder } from '../store/selectors';
 import { todayKey, addDays } from '../utils/date';
@@ -448,7 +448,7 @@ function AddColumn({ afterHeadingId, onAddSection, boardH }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   root: { flex: 1 },
   toolbar: {
     flexDirection: 'row',
@@ -596,4 +596,4 @@ const styles = StyleSheet.create({
     elevation: 10,
     opacity: 0.97,
   },
-});
+}));

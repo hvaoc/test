@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, spacing, typography } from '../theme';
+import { colors, spacing, typography, themedStyleSheet, useThemeVersion } from '../theme';
 import { useTasks } from '../store/TasksContext';
 import { runQuery, describeQuery } from '../store/query';
 import StickyTaskSections from '../components/StickyTaskSections';
@@ -20,6 +20,7 @@ export default function CustomViewScreen({
   onToggleSidebar,
   sidebarVisible,
 }) {
+  useThemeVersion(); // re-render this screen's tree live on theme change (native)
   const insets = useSafeAreaInsets();
   const { state, updateCustomView, deleteCustomView } = useTasks();
   const view = state.customViews.find((v) => v.id === viewId);
@@ -122,7 +123,7 @@ export default function CustomViewScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   container: { flex: 1, backgroundColor: colors.background },
   navBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.md, height: 44 },
   back: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
@@ -134,4 +135,4 @@ const styles = StyleSheet.create({
   count: { ...typography.subhead, color: colors.textTertiary, paddingHorizontal: spacing.lg, paddingBottom: spacing.xs },
   hint: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, paddingHorizontal: spacing.xl },
   hintText: { ...typography.body, color: colors.textTertiary, textAlign: 'center', maxWidth: 320 },
-});
+}));

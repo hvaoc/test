@@ -3,7 +3,7 @@ import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import BottomSheet from './BottomSheet';
 import MiniCalendar from './MiniCalendar';
-import { colors, spacing, typography } from '../theme';
+import { colors, spacing, typography, themedStyleSheet } from '../theme';
 
 // Deadline picker — the red flag in Things. A deadline is a hard due date,
 // distinct from "when" you plan to work on it.
@@ -26,7 +26,7 @@ export default function DeadlineSheet({ visible, onClose, value, onChange }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   clear: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -36,4 +36,4 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   clearText: { ...typography.body, color: colors.textSecondary },
-});
+}));

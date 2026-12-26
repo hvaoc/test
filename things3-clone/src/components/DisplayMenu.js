@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Modal, View, Text, Pressable, ScrollView, Switch, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 
 // A Todoist-style "Display" popover: Layout tabs, a Completed toggle, a Sort
 // group (grouping + sorting), and a Filter group (date / priority / label).
@@ -156,7 +156,7 @@ export default function DisplayMenu({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.2)', alignItems: 'flex-end', paddingTop: 52, paddingRight: spacing.lg },
   card: {
     width: 320, maxHeight: '85%', backgroundColor: colors.background, borderRadius: radius.lg,
@@ -193,4 +193,4 @@ const styles = StyleSheet.create({
   optionTextActive: { color: colors.accent, fontWeight: '600' },
   divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.separator, marginVertical: spacing.sm },
   group: { ...typography.subhead, color: colors.textTertiary, fontWeight: '700', textTransform: 'uppercase', marginBottom: 2 },
-});
+}));

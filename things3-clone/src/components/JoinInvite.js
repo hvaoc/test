@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, Pressable, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { useTasks } from '../store/TasksContext';
 import { serverConfig } from '../store/backend';
 import { openAuth } from '../store/authModal';
@@ -90,7 +90,7 @@ export default function JoinInvite() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   wrap: {
     position: 'absolute',
     top: Platform.OS === 'web' ? 12 : 44,
@@ -115,4 +115,4 @@ const styles = StyleSheet.create({
   text: { ...typography.body, color: colors.text, flexShrink: 1 },
   cta: { backgroundColor: colors.accent, borderRadius: radius.md, paddingHorizontal: spacing.md, paddingVertical: 6 },
   ctaText: { ...typography.caption, color: '#fff', fontWeight: '700' },
-});
+}));

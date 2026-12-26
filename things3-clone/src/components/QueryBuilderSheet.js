@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import {
-  View,
+import { View,
   Text,
   Pressable,
   StyleSheet,
@@ -10,7 +9,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import BottomSheet from './BottomSheet';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { PRIORITIES, PROJECT_COLORS } from '../store/constants';
 import {
   QUERY_FIELDS,
@@ -481,7 +480,7 @@ function Toggle({ label, value, onChange }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   body: { maxHeight: 520 },
   label: {
     ...typography.subhead,
@@ -606,4 +605,4 @@ const styles = StyleSheet.create({
   saveBtn: { backgroundColor: colors.accent, paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderRadius: radius.md },
   saveBtnDisabled: { opacity: 0.4 },
   saveText: { ...typography.body, color: colors.white, fontWeight: '700' },
-});
+}));

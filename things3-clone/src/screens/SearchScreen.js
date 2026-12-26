@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { View, Text, TextInput, Pressable, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet, useThemeVersion } from '../theme';
 import { useTasks } from '../store/TasksContext';
 import { runQuery, describeQuery, isEmptyQuery, emptyQuery } from '../store/query';
 import StickyTaskSections from '../components/StickyTaskSections';
@@ -23,6 +23,7 @@ export default function SearchScreen({
   onToggleSidebar,
   sidebarVisible,
 }) {
+  useThemeVersion(); // re-render this screen's tree live on theme change (native)
   const insets = useSafeAreaInsets();
   const { state, addCustomView } = useTasks();
   const [query, setQuery] = useState(() => emptyQuery({ scope: scope || { type: 'all', id: null } }));
@@ -149,7 +150,7 @@ export default function SearchScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   container: { flex: 1, backgroundColor: colors.background },
   navBar: {
     flexDirection: 'row',
@@ -179,4 +180,4 @@ const styles = StyleSheet.create({
   count: { ...typography.subhead, color: colors.textTertiary, paddingHorizontal: spacing.lg, paddingBottom: spacing.xs },
   hint: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.md, paddingHorizontal: spacing.xl },
   hintText: { ...typography.body, color: colors.textTertiary, textAlign: 'center', maxWidth: 320 },
-});
+}));

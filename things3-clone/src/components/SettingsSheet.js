@@ -1,6 +1,5 @@
 import React, { useMemo, useState, useRef, useEffect } from 'react';
-import {
-  View,
+import { View,
   Text,
   Pressable,
   ScrollView,
@@ -14,7 +13,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, spacing, typography, radius, THEMES, getThemeId, setThemeId, subscribeTheme } from '../theme';
+import { colors, spacing, typography, radius, THEMES, getThemeId, setThemeId, subscribeTheme, themedStyleSheet } from '../theme';
 import { useTasks } from '../store/TasksContext';
 import { authenticate, logout, serverConfig } from '../store/backend';
 import { openAuth } from '../store/authModal';
@@ -918,7 +917,7 @@ export default function SettingsSheet({ visible, onClose }) {
 
 const NAV_W = 248;
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   overlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.35)',
@@ -1210,4 +1209,4 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
   },
   themeName: { ...typography.subhead, color: colors.text, fontWeight: '600', flex: 1 },
-});
+}));

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, Pressable, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { serverConfig, updateServerProfile } from '../store/backend';
 import { verifyEmail } from '../store/teamApi';
 
@@ -60,7 +60,7 @@ export default function VerifyBanner() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   wrap: { position: 'absolute', top: Platform.OS === 'web' ? 12 : 44, left: 0, right: 0, alignItems: 'center', zIndex: 1000 },
   banner: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm, maxWidth: 520,
@@ -69,4 +69,4 @@ const styles = StyleSheet.create({
     ...(Platform.OS === 'web' ? { boxShadow: '0 4px 18px rgba(0,0,0,0.18)' } : null),
   },
   text: { ...typography.body, color: colors.text, flexShrink: 1 },
-});
+}));

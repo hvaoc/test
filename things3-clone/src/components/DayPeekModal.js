@@ -3,7 +3,7 @@ import { Modal, View, Text, Pressable, ScrollView, StyleSheet, Platform } from '
 import { Ionicons } from '@expo/vector-icons';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { useSharedValue, useAnimatedStyle, runOnJS } from 'react-native-reanimated';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { STATUS } from '../store/constants';
 import { formatDayKey } from '../utils/date';
 import { layoutOverlaps } from '../utils/overlap';
@@ -288,7 +288,7 @@ function AllDayChip({ task, color, ctx, onOpen }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   ghRoot: { flex: 1 },
   backdrop: {
     flex: 1,
@@ -370,4 +370,4 @@ const styles = StyleSheet.create({
   blockTime: { ...typography.caption, color: colors.textSecondary, fontSize: 9 },
   done: { color: colors.textTertiary, textDecorationLine: 'line-through' },
   empty: { position: 'absolute', top: TOP_PAD + 3 * HOUR_H, left: 0, right: 0, textAlign: 'center', ...typography.subhead, color: colors.textTertiary },
-});
+}));

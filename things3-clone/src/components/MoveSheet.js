@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, Pressable, StyleSheet, ScrollView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import BottomSheet from './BottomSheet';
-import { colors, spacing, typography } from '../theme';
+import { colors, spacing, typography, themedStyleSheet } from '../theme';
 import { useTasks } from '../store/TasksContext';
 
 // "Move to" picker — assign a task to Inbox or a Project. Areas can't hold tasks
@@ -92,7 +92,7 @@ export default function MoveSheet({ visible, onClose, task, onMove }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -112,4 +112,4 @@ const styles = StyleSheet.create({
     flex: 1, ...typography.caption, color: colors.textTertiary,
     fontWeight: '700', textTransform: 'uppercase', letterSpacing: 0.5,
   },
-});
+}));

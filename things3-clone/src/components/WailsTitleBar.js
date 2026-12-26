@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Platform, StyleSheet } from 'react-native';
-import { colors } from '../theme';
+import { colors, themedStyleSheet } from '../theme';
 
 // True when running inside the Wails (macOS desktop) WebView. Wails injects
 // `window.runtime` before the app script runs; we also poll briefly in case it
@@ -75,11 +75,11 @@ export default function WailsTitleBar() {
 // Height of the title strip; the traffic lights sit within it on the left.
 export const WAILS_TITLEBAR_HEIGHT = 36;
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   bar: {
     height: WAILS_TITLEBAR_HEIGHT,
     backgroundColor: colors.groupedBackground,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.separatorStrong,
   },
-});
+}));

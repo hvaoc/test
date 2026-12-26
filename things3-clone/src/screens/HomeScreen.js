@@ -1,6 +1,5 @@
 import React, { useMemo, useState, useRef, useEffect } from 'react';
-import {
-  View,
+import { View,
   Text,
   ScrollView,
   Pressable,
@@ -13,7 +12,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet, useThemeVersion } from '../theme';
 import { SMART_LISTS, SMART_LIST_MAP } from '../store/constants';
 import { useTasks } from '../store/TasksContext';
 import { counts, selectProjectTasks, isOpen } from '../store/selectors';
@@ -42,6 +41,7 @@ import { useDrag, SIDEBAR_ZONE_KEY } from '../store/DragContext';
 const IS_MOBILE = Platform.OS !== 'web';
 
 export default function HomeScreen({ navigation, selectedKey, embedded, onToggleSidebar }) {
+  useThemeVersion(); // re-render this screen's tree live on theme change (native)
   const insets = useSafeAreaInsets();
   const { state, setSetting, addCustomView, reorderProjects, refreshWorkspace } = useTasks();
   const [sheet, setSheet] = useState(false);
@@ -560,7 +560,7 @@ function ProjectRow({ project, stats, onPress, selected }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   container: { flex: 1, backgroundColor: colors.background },
   containerEmbedded: { backgroundColor: colors.groupedBackground },
   scroll: { flex: 1 },
@@ -708,4 +708,4 @@ const styles = StyleSheet.create({
   },
   menuItemActive: { backgroundColor: colors.sidebarSelected },
   menuItemText: { ...typography.body, color: colors.sidebarText },
-});
+}));

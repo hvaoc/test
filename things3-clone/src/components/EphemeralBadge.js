@@ -1,6 +1,6 @@
 import React, { useRef, useEffect } from 'react';
 import { Animated, View, Text, StyleSheet, Platform } from 'react-native';
-import { colors, spacing, typography } from '../theme';
+import { colors, spacing, typography, themedStyleSheet } from '../theme';
 
 // A small, self-fading "added by X" pill. Mounts at full opacity, holds briefly,
 // then eases to 0 — a subtle, momentary hint. It carries NO persisted state; the
@@ -29,7 +29,7 @@ export default function EphemeralBadge({ label, color, duration = 2800, hold = 8
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -42,4 +42,4 @@ const styles = StyleSheet.create({
   },
   dot: { width: 6, height: 6, borderRadius: 3 },
   text: { ...typography.caption, color: colors.textSecondary },
-});
+}));

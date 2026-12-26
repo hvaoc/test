@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import {
-  View,
+import { View,
   Text,
   TextInput,
   Pressable,
@@ -8,7 +7,7 @@ import {
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing, typography } from '../theme';
+import { colors, spacing, typography, themedStyleSheet } from '../theme';
 import { useTasks } from '../store/TasksContext';
 import EmojiPicker from './EmojiPicker';
 
@@ -53,7 +52,7 @@ export default function AreaHeader({ area, navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   wrap: {
     paddingHorizontal: spacing.lg,
     marginTop: spacing.sm,
@@ -70,4 +69,4 @@ const styles = StyleSheet.create({
   },
   emojiText: { fontSize: 26, color: colors.text, textAlign: 'center' },
   title: { flex: 1, ...typography.largeTitle, fontSize: 28, color: colors.text, padding: 0 },
-});
+}));

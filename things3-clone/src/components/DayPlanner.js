@@ -3,7 +3,7 @@ import { View, Text, Pressable, TextInput, ScrollView, FlatList, StyleSheet, Pla
 import { Ionicons } from '@expo/vector-icons';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useSharedValue, useAnimatedStyle, runOnJS } from 'react-native-reanimated';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { WHEN, STATUS } from '../store/constants';
 import { todayKey, addDays, formatDayKey, keyToDate, WEEKDAYS, nowMinutes } from '../utils/date';
 import { layoutOverlaps } from '../utils/overlap';
@@ -447,7 +447,7 @@ function tint(hex) {
   return `rgba(${parseInt(h.slice(0, 2), 16)}, ${parseInt(h.slice(2, 4), 16)}, ${parseInt(h.slice(4, 6), 16)}, 0.14)`;
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   root: { flex: 1, paddingLeft: spacing.lg },
   fill: { flex: 1, ...(Platform.OS === 'web' ? { cursor: 'pointer' } : null) },
   toolbar: {
@@ -548,4 +548,4 @@ const styles = StyleSheet.create({
   },
   ghostDot: { width: 14, height: 14, borderRadius: 7, borderWidth: 1.5 },
   ghostText: { ...typography.subhead, color: colors.text, flexShrink: 1 },
-});
+}));

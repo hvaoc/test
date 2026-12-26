@@ -1,5 +1,6 @@
 import React, { useState, useLayoutEffect } from 'react';
 import { View, Text, Platform, StyleSheet } from 'react-native';
+import { themedStyleSheet } from '../theme';
 
 // RemoteCarets — a reusable overlay that draws collaborators' cursors (a coloured
 // caret bar + a name label) at their positions inside a plain <textarea>. This is
@@ -113,9 +114,9 @@ export default function RemoteCarets({ getNode, text, carets }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   caret: { position: 'absolute', width: 2 },
   bar: { width: 2, borderRadius: 1 },
   flag: { position: 'absolute', left: -1, borderRadius: 3, paddingHorizontal: 3, paddingVertical: 1 },
   flagText: { color: '#fff', fontSize: 9, fontWeight: '700' },
-});
+}));

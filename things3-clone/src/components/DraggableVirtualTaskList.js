@@ -8,7 +8,7 @@ import Animated, {
   withTiming,
   runOnJS,
 } from 'react-native-reanimated';
-import { colors, spacing, typography } from '../theme';
+import { colors, spacing, typography, themedStyleSheet } from '../theme';
 import { chevronRotate } from '../utils/sections';
 import TaskRow from './TaskRow';
 import ProgressPie from './ProgressPie';
@@ -391,7 +391,7 @@ function RowContent({ item, showProject, inProject, onOpenTask, onToggleExpand, 
   return null;
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   list: { flex: 1 },
   content: { paddingBottom: 120 },
   // Every non-title row occupies exactly ROW_H so the drag target is exact.
@@ -447,4 +447,4 @@ const styles = StyleSheet.create({
   moreDisclosure: { width: 20, marginRight: -spacing.sm },
   moreCheckCol: { width: 22, alignItems: 'center' },
   moreText: { ...typography.subhead, fontWeight: '600' },
-});
+}));

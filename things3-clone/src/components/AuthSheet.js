@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import {
-  Modal, View, Text, TextInput, Pressable, StyleSheet, Platform, ScrollView,
+import { Modal, View, Text, TextInput, Pressable, StyleSheet, Platform, ScrollView,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { useTasks } from '../store/TasksContext';
 import { authenticate, updateServerProfile } from '../store/backend';
 import { resendVerification, getProfile, requestReset, resetPassword } from '../store/teamApi';
@@ -255,7 +254,7 @@ function Btn({ label, onPress, variant = 'primary', disabled }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center', padding: spacing.lg },
   card: {
     width: '100%', maxWidth: 380, backgroundColor: colors.overlay || colors.background,
@@ -279,4 +278,4 @@ const styles = StyleSheet.create({
   link: { ...typography.caption, color: colors.accent, textAlign: 'center', marginTop: spacing.xs },
   err: { ...typography.caption, color: colors.overdue, textAlign: 'center' },
   ok: { ...typography.caption, color: colors.today, textAlign: 'center' },
-});
+}));

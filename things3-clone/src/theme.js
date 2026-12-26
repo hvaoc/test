@@ -3,17 +3,36 @@
 // The app is themed via CSS custom properties on the web/desktop build: every
 // themed color token is exposed as `var(--c-<token>, <light fallback>)`, so a
 // single set of StyleSheets reflows instantly when we swap the variables — no
-// per-component refactor. On native there is no CSS, so the static Light palette
-// is used (theme switching is a web/desktop feature).
+// per-component refactor.
+//
+// On native there is no CSS, so we get the same live switching a different way:
+//   • `colors` is a Proxy over a mutable `activePalette` — every `colors.token`
+//     read (inline in a render, or inside a style factory) returns the *current*
+//     theme's value.
+//   • `StyleSheet.create(...)` bakes values once, so themed stylesheets are built
+//     through `themedStyleSheet(() => ({...}))` instead. It re-runs the factory
+//     whenever the theme `generation` changes, so the baked colors refresh.
+//   • Components re-read those two on the next render; `useThemeVersion()` forces
+//     that render at the boundaries navigation would otherwise keep static.
 //
 // A theme is always TWO-TONE: a sidebar surface (`groupedBackground`) against a
 // content surface (`background`), plus a matching accent. Light-family themes use
 // dark text on light(-tinted) surfaces; dark-family themes use light text on
 // dark(-tinted) surfaces.
 
-import { Platform, Appearance } from 'react-native';
+import { useEffect, useReducer } from 'react';
+import { Platform, Appearance, StyleSheet } from 'react-native';
 
 const isWeb = Platform.OS === 'web' && typeof document !== 'undefined';
+
+// Persisted theme id lives in AsyncStorage on native (localStorage on web). The
+// require is lazy + guarded so the web bundle never pulls the native module in.
+let AsyncStorage = null;
+if (!isWeb) {
+  try {
+    AsyncStorage = require('@react-native-async-storage/async-storage').default;
+  } catch {}
+}
 
 // Multiply a #rrggbb color's channels by `f` (<1 darkens, >1 lightens).
 const shade = (hex, f) => {
@@ -290,26 +309,27 @@ export const THEMES = [
 
 const themeById = (id) => THEMES.find((t) => t.id === id) || THEMES.find((t) => t.id === 'light');
 
+// Whether the OS is currently in dark mode — matchMedia on web, the RN
+// Appearance API on native.
+function osPrefersDark() {
+  if (isWeb) return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  return Appearance.getColorScheme && Appearance.getColorScheme() === 'dark';
+}
+
 // The palette a theme id resolves to right now ('system' consults the OS).
 export function resolvePalette(id) {
   const t = themeById(id);
-  if (t.system) {
-    const prefersDark = isWeb && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-    return prefersDark ? DARK : LIGHT;
-  }
+  if (t.system) return osPrefersDark() ? DARK : LIGHT;
   return t.palette;
 }
 
 export function resolveMode(id) {
   const t = themeById(id);
-  if (t.system) {
-    const prefersDark = isWeb && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-    return prefersDark ? 'dark' : 'light';
-  }
+  if (t.system) return osPrefersDark() ? 'dark' : 'light';
   return t.mode;
 }
 
-// ---- Live theme (web) -----------------------------------------------------
+// ---- Live theme -----------------------------------------------------------
 
 const KEY = 'appTheme';
 const listeners = new Set();
@@ -317,23 +337,85 @@ let mediaQuery = null;
 
 const cssVar = (k) => `--c-${k}`;
 
-// On native there are no CSS variables, so pick the palette up front from the OS
-// appearance (Light in Light mode, Dark in Dark mode). This is read synchronously
-// at module load — before any StyleSheet bakes a value — so the whole app renders
-// in the right palette. (Switching to a *specific* theme from Settings on native
-// needs an app reload; see setThemeId.)
-const nativePalette =
-  !isWeb && Appearance.getColorScheme && Appearance.getColorScheme() === 'dark'
-    ? DARK
-    : LIGHT;
+// The currently selected theme id and the palette it resolves to. On native
+// these are mutable and drive everything below; on web the palette lives in CSS
+// variables instead (see applyTheme) and `activePalette` is unused.
+//
+// Read synchronously at module load — before any StyleSheet bakes a value — so
+// the first render is already in the right palette (System, tracking the OS). An
+// async pass then hydrates the persisted selection (see below).
+let currentThemeId = 'system';
+let activePalette = isWeb ? LIGHT : resolvePalette('system');
 
-// `colors` — themed tokens point at CSS vars (fallback = Light) on web; the
-// OS-appropriate palette on native. Constants are shared by every theme.
-const themed = {};
-TOKENS.forEach((k) => {
-  themed[k] = isWeb ? `var(${cssVar(k)}, ${LIGHT[k]})` : nativePalette[k];
-});
-export const colors = { ...CONSTANT, ...themed };
+// Bumped on every native theme change. `themedStyleSheet` rebuilds its baked
+// stylesheet when this differs from the value it last built at.
+let generation = 0;
+
+// `colors` — on web, themed tokens point at CSS vars (fallback = Light) so the
+// object is static and the browser reflows on variable swaps. On native it's a
+// Proxy over the live `activePalette`, so every read returns the current theme's
+// value. Constants (smart-list glyphs, status colors) are shared by every theme.
+export const colors = isWeb
+  ? (() => {
+      const themed = {};
+      TOKENS.forEach((k) => {
+        themed[k] = `var(${cssVar(k)}, ${LIGHT[k]})`;
+      });
+      return { ...CONSTANT, ...themed };
+    })()
+  : new Proxy(
+      {},
+      {
+        get(_t, k) {
+          if (typeof k === 'string' && k in CONSTANT) return CONSTANT[k];
+          return activePalette[k];
+        },
+        has(_t, k) {
+          return k in CONSTANT || k in activePalette;
+        },
+        ownKeys() {
+          return Array.from(new Set([...Object.keys(CONSTANT), ...Object.keys(activePalette)]));
+        },
+        getOwnPropertyDescriptor() {
+          return { enumerable: true, configurable: true };
+        },
+      }
+    );
+
+// Build a themed StyleSheet. On web the tokens are `var()` strings, so a single
+// bake reflows forever — identical to a plain StyleSheet.create. On native the
+// factory is re-run (and the sheet rebuilt) whenever the theme generation
+// changes, so the baked color values follow the active theme. The returned proxy
+// is a drop-in for a StyleSheet: `styles.foo` yields the current-theme entry.
+export function themedStyleSheet(factory) {
+  if (isWeb) return StyleSheet.create(factory());
+  let builtAt = -1;
+  let sheet = null;
+  const ensure = () => {
+    if (builtAt !== generation) {
+      sheet = StyleSheet.create(factory());
+      builtAt = generation;
+    }
+    return sheet;
+  };
+  return new Proxy(
+    {},
+    {
+      get(_t, prop) {
+        return ensure()[prop];
+      },
+      has(_t, prop) {
+        return prop in ensure();
+      },
+      ownKeys() {
+        return Reflect.ownKeys(ensure());
+      },
+      getOwnPropertyDescriptor(_t, prop) {
+        return Object.getOwnPropertyDescriptor(ensure(), prop);
+      },
+    }
+  );
+}
 
 export function applyTheme(id) {
   if (!isWeb) return;
@@ -352,23 +434,33 @@ export function applyTheme(id) {
 }
 
 export function getThemeId() {
-  // Native follows the OS appearance (Light/Dark), so "System" is the truthful
-  // selection in the picker.
-  if (!isWeb) return 'system';
-  try {
-    return window.localStorage.getItem(KEY) || 'system';
-  } catch {
-    return 'system';
+  if (isWeb) {
+    try {
+      return window.localStorage.getItem(KEY) || 'system';
+    } catch {
+      return 'system';
+    }
   }
+  return currentThemeId;
 }
 
+// Switch the active theme. On web this swaps the CSS variables (styles reflow
+// instantly). On native it repoints `activePalette`, bumps the generation so
+// themed stylesheets rebuild, and persists the choice — then notifies listeners
+// so mounted components re-render into the new palette.
 export function setThemeId(id) {
   if (isWeb) {
     try {
       window.localStorage.setItem(KEY, id);
     } catch {}
+    applyTheme(id);
+    listeners.forEach((fn) => fn(id));
+    return;
   }
-  applyTheme(id);
+  currentThemeId = id;
+  activePalette = resolvePalette(id);
+  generation += 1;
+  if (AsyncStorage) AsyncStorage.setItem(KEY, id).catch(() => {});
   listeners.forEach((fn) => fn(id));
 }
 
@@ -377,20 +469,54 @@ export function subscribeTheme(fn) {
   return () => listeners.delete(fn);
 }
 
+// Force a re-render of the component that calls this whenever the theme changes.
+// React Navigation keeps inactive/active screens statically mounted, so a change
+// broadcast from Settings won't reach a screen's subtree on its own — a screen
+// (and each independently-mounted root: App, the split panes) calls this so its
+// tree re-reads `colors` / the themed stylesheets. No-op cost on web, where CSS
+// variables already reflow the DOM without a React render.
+export function useThemeVersion() {
+  const [, bump] = useReducer((c) => c + 1, 0);
+  useEffect(() => subscribeTheme(bump), []);
+}
+
 // Apply the stored theme and keep 'system' in sync with the OS. Idempotent.
 export function initTheme() {
-  if (!isWeb) return;
-  applyTheme(getThemeId());
-  if (!mediaQuery && window.matchMedia) {
-    mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = () => {
-      if (getThemeId() === 'system') {
-        applyTheme('system');
+  if (isWeb) {
+    applyTheme(getThemeId());
+    if (!mediaQuery && window.matchMedia) {
+      mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+      const onChange = () => {
+        if (getThemeId() === 'system') {
+          applyTheme('system');
+          listeners.forEach((fn) => fn('system'));
+        }
+      };
+      if (mediaQuery.addEventListener) mediaQuery.addEventListener('change', onChange);
+      else if (mediaQuery.addListener) mediaQuery.addListener(onChange);
+    }
+    return;
+  }
+
+  // Native: hydrate the persisted selection asynchronously (AsyncStorage has no
+  // sync read). The first frame already rendered as System; if the stored choice
+  // differs, apply it and notify so the app re-renders into it.
+  if (AsyncStorage) {
+    AsyncStorage.getItem(KEY)
+      .then((id) => {
+        if (id && id !== currentThemeId) setThemeId(id);
+      })
+      .catch(() => {});
+  }
+  // Keep 'system' tracking the OS light/dark switch live.
+  if (Appearance.addChangeListener) {
+    Appearance.addChangeListener(() => {
+      if (currentThemeId === 'system') {
+        activePalette = resolvePalette('system');
+        generation += 1;
         listeners.forEach((fn) => fn('system'));
       }
-    };
-    if (mediaQuery.addEventListener) mediaQuery.addEventListener('change', onChange);
-    else if (mediaQuery.addListener) mediaQuery.addListener(onChange);
+    });
   }
 }
 

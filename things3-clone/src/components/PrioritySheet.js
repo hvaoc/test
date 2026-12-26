@@ -2,7 +2,7 @@ import React from 'react';
 import { Text, Pressable, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import BottomSheet from './BottomSheet';
-import { colors, spacing, typography } from '../theme';
+import { colors, spacing, typography, themedStyleSheet } from '../theme';
 import { PRIORITIES } from '../store/constants';
 
 // Pick a task priority (or clear it).
@@ -29,7 +29,7 @@ export default function PrioritySheet({ visible, onClose, value, onChange }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -37,4 +37,4 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm + 2,
   },
   label: { flex: 1, ...typography.body, color: colors.text },
-});
+}));

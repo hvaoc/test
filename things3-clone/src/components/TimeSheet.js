@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { View, Text, Pressable, ScrollView, Modal, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 
 const ITEM_H = 40;
 const HOURS = Array.from({ length: 12 }, (_, i) => i + 1); // 1..12
@@ -142,7 +142,7 @@ export default function TimeSheet({ visible, minutes, duration = null, timezone 
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   screen: { flex: 1, backgroundColor: colors.background, paddingHorizontal: spacing.lg },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: spacing.md },
   hBtn: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceMuted },
@@ -165,4 +165,4 @@ const styles = StyleSheet.create({
   durText: { ...typography.body, color: colors.text, minWidth: 48, textAlign: 'center' },
   tzVal: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   tzText: { ...typography.body, color: colors.textSecondary },
-});
+}));

@@ -1,7 +1,7 @@
 import React, { useCallback, useMemo } from 'react';
 import { FlatList, View, Text, Pressable, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { colors, spacing, typography } from '../theme';
+import { colors, spacing, typography, themedStyleSheet } from '../theme';
 import { chevronRotate } from '../utils/sections';
 import TaskRow from './TaskRow';
 import ProgressPie from './ProgressPie';
@@ -158,7 +158,7 @@ export default function VirtualTaskList({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   list: { flex: 1 },
   content: { paddingBottom: 120 },
   heading: {
@@ -210,4 +210,4 @@ const styles = StyleSheet.create({
   moreDisclosure: { width: 20, marginRight: -spacing.sm },
   moreCheckCol: { width: 22, alignItems: 'center' },
   moreText: { ...typography.subhead, fontWeight: '600' },
-});
+}));

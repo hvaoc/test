@@ -1,13 +1,12 @@
 import React, { useState } from 'react';
-import {
-  View,
+import { View,
   Text,
   TextInput,
   Pressable,
   StyleSheet,
   Platform,
 } from 'react-native';
-import { colors, spacing, typography } from '../theme';
+import { colors, spacing, typography, themedStyleSheet } from '../theme';
 import { useTasks } from '../store/TasksContext';
 import { selectProjectTasks, isOpen } from '../store/selectors';
 import ProgressPie from './ProgressPie';
@@ -74,7 +73,7 @@ export default function ProjectHeader({ project, navigation }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   wrap: {
     paddingHorizontal: spacing.lg,
     marginTop: spacing.sm,
@@ -101,4 +100,4 @@ const styles = StyleSheet.create({
     marginLeft: 34,
     padding: 0,
   },
-});
+}));

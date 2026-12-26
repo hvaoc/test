@@ -1,6 +1,5 @@
 import React from 'react';
-import {
-  Modal,
+import { Modal,
   View,
   Pressable,
   StyleSheet,
@@ -10,7 +9,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { colors, spacing, radius, typography } from '../theme';
+import { colors, spacing, radius, typography, themedStyleSheet } from '../theme';
 import { useIsWide } from '../navigation/responsive';
 
 // A slide-up sheet built on the RN Modal. Tap the backdrop to dismiss.
@@ -58,7 +57,7 @@ export default function BottomSheet({ visible, onClose, title, children }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   backdrop: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0,0,0,0.25)',
@@ -116,4 +115,4 @@ const styles = StyleSheet.create({
   title: { ...typography.heading, color: colors.text },
   // Round accent ✓ button — same affordance the Date sheet uses to confirm.
   doneBtn: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
-});
+}));

@@ -27,7 +27,7 @@ import { useTasks } from '../store/TasksContext';
 import { useDrag, SIDEBAR_ZONE_KEY } from '../store/DragContext';
 import { PRIORITY_MAP } from '../store/constants';
 import { chevronRotate } from '../utils/sections';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 
 // Used only until a row reports its real height via onLayout.
 const FALLBACK_H = 48;
@@ -1231,7 +1231,7 @@ export default function ReorderableTaskList({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   row: {
     backgroundColor: colors.background,
     userSelect: 'none',
@@ -1419,4 +1419,4 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   headingDelete: { paddingLeft: spacing.md },
-});
+}));

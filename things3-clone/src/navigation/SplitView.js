@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { View, Pressable, StyleSheet, Platform, useWindowDimensions } from 'react-native';
 import HomeScreen from '../screens/HomeScreen';
 import ListScreen from '../screens/ListScreen';
-import { colors } from '../theme';
+import { colors, themedStyleSheet, useThemeVersion } from '../theme';
 import { selectionKey } from './responsive';
 import { DragProvider } from '../store/DragContext';
 
@@ -15,6 +15,7 @@ const DEFAULT_SELECTION = { listId: 'today', title: 'Today' };
 // sidebar becomes a DRAWER that overlays it (with a scrim) — revealed by the
 // SidebarToggle and dismissed by picking a list or tapping the scrim.
 export default function SplitView() {
+  useThemeVersion(); // iPad/wide root: re-render both panes live on theme change (native)
   const [selected, setSelected] = useState(DEFAULT_SELECTION);
   const { width, height } = useWindowDimensions();
   const isTouch = Platform.OS === 'ios' || Platform.OS === 'android';
@@ -89,7 +90,7 @@ export default function SplitView() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   root: { flex: 1, flexDirection: 'row', backgroundColor: colors.background },
   sidebar: {
     width: SIDEBAR_WIDTH,
@@ -113,4 +114,4 @@ const styles = StyleSheet.create({
   },
   scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.3)', zIndex: 10 },
   detail: { flex: 1, backgroundColor: colors.background },
-});
+}));

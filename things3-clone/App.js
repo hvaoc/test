@@ -13,6 +13,7 @@ import ResetLinkHandler from './src/components/ResetLinkHandler';
 import RootNavigator from './src/navigation/RootNavigator';
 import WailsTitleBar, { useIsWails } from './src/components/WailsTitleBar';
 import { stepZoom, applyStoredZoom } from './src/utils/zoom';
+import { useThemeVersion, resolveMode, getThemeId } from './src/theme';
 
 // Register the offline app-shell service worker (web only). It caches the shell
 // (HTML, JS bundle, WASM engines, workers, fonts) so subsequent visits load and run
@@ -30,6 +31,11 @@ if (
 }
 
 export default function App() {
+  // Re-render the app shell (StatusBar + the always-mounted overlays below) live
+  // when the theme changes. Navigation keeps its screens statically mounted, so
+  // each screen subscribes on its own too (see useThemeVersion in the screens).
+  useThemeVersion();
+
   // On the Wails macOS desktop build, add a draggable title strip that clears
   // the native traffic-light buttons. No-op on web / iOS / Android.
   const isWails = useIsWails();
@@ -118,7 +124,7 @@ export default function App() {
             {isWails && <WailsTitleBar />}
             <View style={{ flex: 1 }}>
               <NavigationContainer>
-                <StatusBar style="dark" />
+                <StatusBar style={resolveMode(getThemeId()) === 'dark' ? 'light' : 'dark'} />
                 <RootNavigator />
               </NavigationContainer>
               <JoinInvite />

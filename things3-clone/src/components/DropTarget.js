@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { View, StyleSheet } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
-import { colors, radius } from '../theme';
+import { colors, radius, themedStyleSheet } from '../theme';
 import { useDrag } from '../store/DragContext';
 
 // Wraps a sidebar row so a task dragged from the detail pane can be dropped on
@@ -35,7 +35,7 @@ export default function DropTarget({ targetKey, meta, style, children }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   highlight: {
     ...StyleSheet.absoluteFillObject,
     borderRadius: radius.md,
@@ -43,4 +43,4 @@ const styles = StyleSheet.create({
     borderColor: colors.accent,
     backgroundColor: colors.accentSoft,
   },
-});
+}));

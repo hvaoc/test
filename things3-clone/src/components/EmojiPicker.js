@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Modal, View, Text, Pressable, ScrollView, TextInput, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import groups from 'unicode-emoji-json/data-by-group.json';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { PROJECT_COLORS } from '../store/constants';
 import ColorPickerSwatch from './ColorPickerSwatch';
 
@@ -120,7 +120,7 @@ export default function EmojiPicker({ visible, current, onSelect, onRemove, onCl
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.35)',
@@ -201,4 +201,4 @@ const styles = StyleSheet.create({
   },
   cellEmoji: { fontSize: 24 },
   empty: { ...typography.subhead, color: colors.textTertiary, padding: spacing.lg },
-});
+}));

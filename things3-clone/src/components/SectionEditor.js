@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, TextInput, Pressable, StyleSheet, Platform } from 'react-native';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 
 // Title + description edit form for a section (heading). One bordered card with
 // the fields stacked inside and the actions on the right — matching the inline
@@ -43,7 +43,7 @@ export default function SectionEditor({ title: initialTitle, description: initia
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   card: {
     borderWidth: 1,
     borderColor: colors.separatorStrong,
@@ -90,4 +90,4 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.sm,
   },
   saveText: { ...typography.subhead, color: colors.white, fontWeight: '600' },
-});
+}));

@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, Pressable, ScrollView, StyleSheet } from 'react-native';
-import { colors, spacing, typography, radius } from '../theme';
+import { colors, spacing, typography, radius, themedStyleSheet } from '../theme';
 import { todayKey, dateToKey, monthYearTitle } from '../utils/date';
 
 const WEEK = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
@@ -81,7 +81,7 @@ export default function ScrollCalendar({ selected, onSelect, height = 260, fill 
   );
 }
 
-const styles = StyleSheet.create({
+const styles = themedStyleSheet(() => ({
   weekRow: { flexDirection: 'row', paddingBottom: spacing.xs },
   weekday: { width: CELL, textAlign: 'center', ...typography.caption, color: colors.textTertiary },
   // Months flow tightly: no bottom margin, and only a small gap above each label
@@ -94,4 +94,4 @@ const styles = StyleSheet.create({
   selectedCircle: { backgroundColor: colors.accent },
   dayText: { ...typography.callout, color: colors.text },
   todayDot: { position: 'absolute', bottom: 3, width: 4, height: 4, borderRadius: 2, backgroundColor: colors.accent },
-});
+}));
