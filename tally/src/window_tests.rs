@@ -7,12 +7,13 @@ use std::sync::{Mutex, MutexGuard};
 
 use dotts_shell::workspace::DocumentWorkspace;
 use dotts_shell::workspace::prelude::*;
-use gpui::{Entity, Focusable as _, TestAppContext, VisualTestContext};
+use gpui::{Bounds, Entity, Focusable as _, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px, size};
 use tally_core::lists::SmartList;
 use tally_core::model::{Status, when};
 
 use crate::book::{change, library};
 use crate::details::DETAILS;
+use crate::groups::{Display, Layout};
 use crate::lists::LISTS;
 use crate::page::Page;
 use crate::spot::Spot;
@@ -87,6 +88,45 @@ impl Run {
             let panels = &self.workspace.read(cx).shell.panels;
             (panels.left(), panels.right())
         })
+    }
+
+    /// Where what is known by this name is drawn.
+    fn at(&mut self, name: String) -> Bounds<Pixels> {
+        let name: &'static str = Box::leak(name.into_boxed_str());
+        self.cx.debug_bounds(name).unwrap_or_else(|| panic!("{name} is not drawn"))
+    }
+
+    fn drag(&mut self, from: Point<Pixels>, to: Point<Pixels>) {
+        self.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        // Far enough to be a drag, then there, then a last small move, as a
+        // hand does.
+        for at in [from + point(px(5.), px(5.)), to, to + point(px(0.), px(1.))] {
+            self.cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+            self.cx.run_until_parked();
+        }
+        self.cx.simulate_mouse_up(to + point(px(0.), px(1.)), MouseButton::Left, Modifiers::none());
+        self.cx.run_until_parked();
+    }
+
+    /// A project with two sections and these to-dos, laid out.
+    fn laid_out(&mut self, display: Display, tasks: &[(&str, Option<i64>, Option<i64>)]) -> (Spot, [String; 2], Vec<String>) {
+        self.cx.simulate_resize(size(px(1400.), px(900.)));
+        let now = crate::settings::now();
+        let day = |n: &Option<i64>| n.map(|n| tally_core::dates::add_days(&now.today, n));
+        let (spot, sections, ids) = self.cx.update(|_, cx| {
+            let project = change(cx, |l| l.add_project("Shed", None, "#2b6fff")).unwrap();
+            let sections = ["Plan", "Build"].map(|name| change(cx, |l| l.add_heading(&project, name)).unwrap());
+            let ids: Vec<String> = tasks.iter().map(|(title, when, deadline)| change(cx, |l| l.add_task(|t| (t.title, t.project_id, t.heading_id, t.when, t.deadline) = (title.to_string(), Some(project.clone()), Some(sections[0].clone()), day(when), day(deadline)))).unwrap()).collect();
+            let spot = Spot::Project(project);
+            crate::layouts::set_display(&spot, display, cx);
+            (spot, sections, ids)
+        });
+        self.show(&spot, false);
+        (spot, sections, ids)
+    }
+
+    fn task(&mut self, id: &str) -> tally_core::model::Task {
+        self.cx.update(|_, cx| library(cx).task(id).unwrap().clone())
     }
 
     fn add(&mut self, title: &str, parent: Option<&str>) -> String {
@@ -176,6 +216,89 @@ fn search_finds_a_part_and_shows_it_in_its_list(cx: &mut TestAppContext) {
     run.cx.run_until_parked();
     run.keys("down");
     assert!(run.chosen().is_some());
+}
+
+#[gpui::test]
+fn a_card_is_dragged_down_its_column_and_into_another(cx: &mut TestAppContext) {
+    let mut run = run(cx);
+    let (spot, [plan, build], ids) = run.laid_out(Display { layout: Layout::Board, ..Default::default() }, &[("a", None, None), ("b", None, None), ("c", None, None)]);
+    let titles = |run: &mut Run, section: &str| {
+        let Spot::Project(id) = &spot else { unreachable!() };
+        run.cx.update(|_, cx| tally_core::lists::in_project(library(cx).state(), id).iter().filter(|t| t.heading_id.as_deref() == Some(section)).map(|t| t.title.clone()).collect::<Vec<_>>())
+    };
+    let (a, c) = (run.at(format!("card-{}", ids[0])), run.at(format!("card-{}", ids[2])));
+    run.drag(a.center(), point(c.center().x, c.bottom() - px(4.)));
+    assert_eq!(titles(&mut run, &plan), ["b", "c", "a"]);
+    let (b, column) = (run.at(format!("card-{}", ids[1])), run.at(format!("column-h:{build}")));
+    run.drag(b.center(), column.center());
+    assert_eq!((titles(&mut run, &plan), titles(&mut run, &build)), (vec!["c".into(), "a".into()], vec!["b".to_string()]));
+    // Dropped above the one that is there, it goes before it.
+    let (c, b) = (run.at(format!("card-{}", ids[2])), run.at(format!("card-{}", ids[1])));
+    run.drag(c.center(), point(b.center().x, b.top() + px(4.)));
+    assert_eq!(titles(&mut run, &build), ["c", "b"]);
+    // A press that goes nowhere opens it.
+    let at = run.at(format!("card-{}", ids[0])).center();
+    run.cx.simulate_click(at, Modifiers::none());
+    run.cx.run_until_parked();
+    assert_eq!((run.chosen(), run.sides().1), (Some(ids[0].clone()), Some(DETAILS)));
+}
+
+#[gpui::test]
+fn a_to_do_is_dragged_about_the_calendar(cx: &mut TestAppContext) {
+    use dotts_views::calendar::Mode;
+    let mut run = run(cx);
+    let (spot, _, ids) = run.laid_out(Display { layout: Layout::Calendar, ..Default::default() }, &[("a", Some(0), None), ("b", None, None)]);
+    let (a, b) = (&ids[0], &ids[1]);
+    let today = crate::settings::now().today;
+    // In the month: from beside it onto a day.
+    let (from, to) = (run.at(format!("entry-{b}")), run.at(format!("day-{today}")));
+    run.drag(from.center(), point(to.center().x, to.bottom() - px(6.)));
+    assert_eq!((run.task(b).when.as_deref(), run.task(b).start_minutes), (Some(today.as_str()), None));
+    // In the day: from all day onto an hour, along, and longer.
+    run.cx.update(|_, cx| crate::layouts::set_display(&spot, Display { layout: Layout::List, ..Default::default() }, cx));
+    run.cx.run_until_parked();
+    run.cx.update(|_, cx| crate::layouts::set_display(&spot, Display { layout: Layout::Calendar, mode: Mode::Day, ..Default::default() }, cx));
+    run.cx.run_until_parked();
+    let (from, hours) = (run.at(format!("entry-{a}")), run.at(format!("hours-{today}")));
+    let nine = hours.top() + px(48. * 9.);
+    run.drag(from.center(), point(hours.center().x, nine));
+    assert_eq!(run.task(a).start_minutes, Some(9 * 60));
+    let block = run.at(format!("block-{a}"));
+    run.drag(block.center(), block.center() + point(px(0.), px(24.)));
+    assert_eq!(run.task(a).start_minutes, Some(9 * 60 + 30), "it is held where it was taken");
+    let block = run.at(format!("block-{a}"));
+    run.drag(point(block.center().x, block.bottom() - px(3.)), point(block.center().x, block.bottom() + px(24.)));
+    assert_eq!((run.task(a).start_minutes, run.task(a).duration_minutes), (Some(9 * 60 + 30), Some(90)));
+    // Back to all day, then to no day.
+    let (block, whole) = (run.at(format!("block-{a}")), run.at(format!("whole-{today}")));
+    run.drag(block.center(), whole.center());
+    assert_eq!((run.task(a).start_minutes, run.task(a).when.is_some()), (None, true));
+    let (from, aside) = (run.at(format!("entry-{a}")), run.at("aside".into()));
+    run.drag(from.center(), aside.center());
+    assert_eq!(run.task(a).when, None);
+}
+
+#[gpui::test]
+fn a_bar_is_moved_and_stretched_by_days(cx: &mut TestAppContext) {
+    let mut run = run(cx);
+    let (_, _, ids) = run.laid_out(Display { layout: Layout::Timeline, ..Default::default() }, &[("a", Some(1), Some(3))]);
+    let today = crate::settings::now().today;
+    let day = |n| Some(tally_core::dates::add_days(&today, n));
+    // It finds its width a frame after it is first drawn.
+    run.cx.update(|window, _| window.refresh());
+    run.cx.run_until_parked();
+    let bar = run.at(format!("bar-{}", ids[0]));
+    let width = (bar.size.width + px(2.)) / 3.;
+    let days = |n: f32| point(width * n, px(0.));
+    run.drag(bar.center(), bar.center() + days(2.));
+    assert_eq!((run.task(&ids[0]).when, run.task(&ids[0]).deadline), (day(3), day(5)));
+    let bar = run.at(format!("bar-{}", ids[0]));
+    let end = point(bar.right() - px(3.), bar.center().y);
+    run.drag(end, end + days(1.));
+    assert_eq!((run.task(&ids[0]).when, run.task(&ids[0]).deadline), (day(3), day(6)));
+    let start = point(bar.left() + px(3.), bar.center().y);
+    run.drag(start, start + days(-2.));
+    assert_eq!((run.task(&ids[0]).when, run.task(&ids[0]).deadline), (day(1), day(6)));
 }
 
 #[gpui::test]

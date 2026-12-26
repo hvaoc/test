@@ -237,7 +237,7 @@ impl Library {
     }
 
     pub fn add_heading(&mut self, project: &str, title: &str) -> Result<String> {
-        let heading = Heading { id: new_id("head"), project_id: Some(project.into()), title: title.into(), order: Some(now()), ..Heading::default() };
+        let heading = Heading { id: new_id("head"), project_id: Some(project.into()), title: title.into(), order: Some(last(self.state.headings.iter().map(|h| h.order))), ..Heading::default() };
         self.store.put(&heading)?;
         let id = heading.id.clone();
         self.edit().headings.push(heading);

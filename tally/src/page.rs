@@ -24,6 +24,8 @@ use tally_core::model::{Status, Task, when};
 
 use crate::book::{self, change, library};
 use crate::details::{DETAILS, Details};
+use crate::groups::{Display, Grouping, Layout, Sorting};
+use crate::layouts::{self, Chosen, Shown};
 use crate::rows::{Row, Section, rows};
 use crate::spot::Spot;
 use crate::{looks, menus, settings};
@@ -56,6 +58,9 @@ pub struct Page {
     opened: HashSet<String>,
     chosen: Option<Entity<Details>>,
     adding: Entity<InputState>,
+    /// The board, calendar or timeline in the list's place.
+    shown: Shown,
+    _heard: Option<Subscription>,
     list: ListState,
     focus: FocusHandle,
     _clock: gpui_kit::Task<()>,
@@ -63,6 +68,22 @@ pub struct Page {
 }
 
 impl EventEmitter<PanelRequest> for Page {}
+impl EventEmitter<Chosen> for Page {}
+
+/// What a new to-do in `spot` starts with, so that it stays there.
+pub fn file(spot: &Spot, task: &mut Task, now: &Now, cx: &App) {
+    match spot {
+        Spot::List(SmartList::Today) => task.when = Some(when::TODAY.into()),
+        Spot::List(SmartList::Someday) => task.when = Some(when::SOMEDAY.into()),
+        Spot::List(SmartList::Upcoming) => task.when = Some(dates::add_days(&now.today, 1)),
+        Spot::Project(id) => {
+            task.area_id = library(cx).project(id).and_then(|project| project.area_id.clone());
+            task.project_id = Some(id.clone());
+        }
+        Spot::Area(id) => task.area_id = Some(id.clone()),
+        _ => {}
+    }
+}
 
 pub fn open(path: &Path, window: &mut Window, cx: &mut App) -> anyhow::Result<AnyContent> {
     let spot = Spot::from_path(path).ok_or_else(|| anyhow::anyhow!("there is no such list"))?;
@@ -77,7 +98,8 @@ impl Page {
         let adding = cx.new(|cx| InputState::new(window, cx).placeholder("New To-Do"));
         let subscriptions = vec![
             cx.observe(&book::book(cx), |this: &mut Self, _, cx| this.refresh(cx)),
-            cx.observe_global::<kept::SettingsGlobal>(|this: &mut Self, cx| this.refresh(cx)),
+            cx.observe_global_in::<kept::SettingsGlobal>(window, |this: &mut Self, window, cx| this.lay_out(window, cx)),
+            cx.subscribe_in(&cx.entity(), window, |this: &mut Self, _, chosen: &Chosen, window, cx| this.select(&chosen.0, window, cx)),
             cx.subscribe_in(&adding, window, |this: &mut Self, field, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     this.add(field, window, cx);
@@ -105,18 +127,30 @@ impl Page {
             opened: HashSet::new(),
             chosen: None,
             adding,
+            shown: Shown::List,
+            _heard: None,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             focus: cx.focus_handle(),
             _clock: clock,
             _subscriptions: subscriptions,
         };
-        page.refresh(cx);
+        page.lay_out(window, cx);
         page
+    }
+
+    /// Take the layout chosen for this list.
+    fn lay_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let layout = layouts::display(&self.spot).layout;
+        if !self.shown.is(layout) {
+            (self.shown, self._heard) = Shown::new(layout, &self.spot, window, cx);
+        }
+        self.refresh(cx);
     }
 
     /// Work the rows out again, the page left where it was.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.now = settings::now();
+        self.shown.fill(&self.spot, &self.now, cx);
         let rows = rows(&self.spot, library(cx), &settings::current(), &self.now, &self.opened);
         if rows.len() != self.rows.len() {
             let top = self.list.logical_scroll_top();
@@ -184,21 +218,6 @@ impl Page {
         self.refresh(cx);
     }
 
-    /// What a new to-do here starts with, so that it stays here.
-    fn file(&self, task: &mut Task, cx: &App) {
-        match &self.spot {
-            Spot::List(SmartList::Today) => task.when = Some(when::TODAY.into()),
-            Spot::List(SmartList::Someday) => task.when = Some(when::SOMEDAY.into()),
-            Spot::List(SmartList::Upcoming) => task.when = Some(dates::add_days(&self.now.today, 1)),
-            Spot::Project(id) => {
-                task.area_id = library(cx).project(id).and_then(|project| project.area_id.clone());
-                task.project_id = Some(id.clone());
-            }
-            Spot::Area(id) => task.area_id = Some(id.clone()),
-            _ => {}
-        }
-    }
-
     /// Nothing is added by hand to what is done, deleted, late or searched for.
     fn takes_new(&self) -> bool {
         !matches!(self.spot, Spot::List(SmartList::Logbook | SmartList::Trash | SmartList::Overdue | SmartList::Anytime) | Spot::View(_))
@@ -210,7 +229,7 @@ impl Page {
             return;
         }
         let mut filed = Task::default();
-        self.file(&mut filed, cx);
+        file(&self.spot, &mut filed, &self.now, cx);
         change(cx, |library| library.add_task(|task| (task.title, task.when, task.project_id, task.area_id) = (title, filed.when, filed.project_id, filed.area_id)));
         field.update(cx, |field, cx| field.set_value("", window, cx));
     }
@@ -257,6 +276,7 @@ impl Page {
                             menus::confirm("Empty the Trash?", "Every to-do in it is deleted for good. This can’t be undone.", "Empty Trash", |_, cx| _ = change(cx, |l| l.empty_trash()), window, cx);
                         }))
                     })
+                    .when(layouts::lays_out(&self.spot), |this| this.child(display_menu(self.spot.clone())))
                     .when_some(if let Spot::Project(id) = &self.spot { Some(id.clone()) } else { None }, |this, id| this.child(project_menu(id))),
             )
             .when(!about.is_empty(), |this| this.child(div().pl(px(36.)).text_sm().text_color(muted).child(about)))
@@ -409,6 +429,39 @@ impl Page {
     }
 }
 
+fn icon_of(layout: Layout) -> &'static str {
+    match layout {
+        Layout::List => "list",
+        Layout::Board => "columns-3",
+        Layout::Calendar => "calendar-days",
+        Layout::Timeline => "chart-gantt",
+    }
+}
+
+/// How the list is laid out, and for a board how it is grouped and sorted.
+fn display_menu(spot: Spot) -> impl IntoElement {
+    let now = layouts::display(&spot);
+    Button::new("display").ghost().small().icon(Icon::new(FileIcon(icon_of(now.layout)))).label(now.layout.label()).tooltip("Layout").dropdown_menu(move |mut menu, window, cx| {
+        fn choice(spot: &Spot, label: &'static str, on: bool, display: Display) -> PopupMenuItem {
+            let spot = spot.clone();
+            PopupMenuItem::new(label).checked(on).on_click(move |_, _, cx| layouts::set_display(&spot, display, cx))
+        }
+        for &layout in Layout::ALL {
+            menu = menu.item(choice(&spot, layout.label(), layout == now.layout, Display { layout, ..now }).icon(Icon::new(FileIcon(icon_of(layout)))));
+        }
+        if now.layout != Layout::Board {
+            return menu;
+        }
+        let (grouped, sorted) = (spot.clone(), spot.clone());
+        menu.separator()
+            .submenu("Group by", window, cx, move |menu, _, _| {
+                let sections = matches!(grouped, Spot::Project(_));
+                Grouping::ALL.iter().filter(|g| sections || **g != Grouping::Section).fold(menu, |menu, &grouping| menu.item(choice(&grouped, grouping.label(), grouping == now.grouping, Display { grouping, ..now })))
+            })
+            .submenu("Sort by", window, cx, move |menu, _, _| Sorting::ALL.iter().fold(menu, |menu, &sorting| menu.item(choice(&sorted, sorting.label(), sorting == now.sorting, Display { sorting, ..now }))))
+    })
+}
+
 fn project_menu(id: String) -> impl IntoElement {
     Button::new("project-menu").ghost().small().icon(Icon::new(FileIcon("ellipsis"))).tooltip("Project").dropdown_menu(move |menu, window, cx| {
         let (section, rename, delete, paint) = (id.clone(), id.clone(), id.clone(), id.clone());
@@ -465,6 +518,7 @@ impl Focusable for Page {
 
 impl Render for Page {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let laid = self.shown.view();
         let centred = kept::with(|s: &settings::Tally| s.centered_content);
         let column = |this: Div| this.w_full().when(centred, |this| this.max_w(px(COLUMN)).mx_auto());
         let rows = list(self.list.clone(), cx.processor(move |this, at, window, cx| {
@@ -490,12 +544,14 @@ impl Render for Page {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(column(div()).child(self.header(cx)))
-            .when(self.takes_new(), |this| {
+            .child(if laid.is_some() { div().w_full() } else { column(div()) }.child(self.header(cx)))
+            .when(self.takes_new() && laid.is_none(), |this| {
                 this.child(column(div()).child(div().px_6().pb_1().child(Input::new(&self.adding).appearance(false).prefix(Icon::new(FileIcon("plus")).size(px(16.)).text_color(cx.theme().muted_foreground)))))
             })
             .child(div().flex_1().min_h_0().map(|this| {
-                if self.rows.is_empty() {
+                if let Some(laid) = laid {
+                    this.pt_2().child(laid)
+                } else if self.rows.is_empty() {
                     this.child(Empty::new().child(EmptyHeader::new().title(EmptyTitle::new().child("Nothing here")).description(EmptyDescription::new().child(empty(&self.spot)))))
                 } else {
                     this.child(rows.size_full()).vertical_scrollbar(&self.list)

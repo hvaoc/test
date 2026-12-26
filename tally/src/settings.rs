@@ -20,11 +20,13 @@ pub struct Tally {
     pub day_start_hour: u32,
     /// The areas folded away in the lists.
     pub folded_areas: Vec<String>,
+    /// How each list that is not a plain list is laid out, by its path.
+    pub displays: std::collections::BTreeMap<String, crate::groups::Display>,
 }
 
 impl Default for Tally {
     fn default() -> Self {
-        Tally { show_completed: true, keep_completed_in_place: false, centered_content: false, day_start_hour: 0, folded_areas: Vec::new() }
+        Tally { show_completed: true, keep_completed_in_place: false, centered_content: false, day_start_hour: 0, folded_areas: Vec::new(), displays: Default::default() }
     }
 }
 
