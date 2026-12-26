@@ -183,6 +183,7 @@ fn workspace(window: &mut Window, cx: &mut App) -> Entity<DocumentWorkspace> {
         let shell = workspace.read(cx);
         let shell_focus = shell.focus_handle.clone();
         let Ok(page) = shell.front_content(cx).1.view().downcast::<page::Page>() else { return };
+        search::in_front(&page.read(cx).spot);
         let came = last.replace(page.entity_id()) != Some(page.entity_id());
         let focus = page.focus_handle(cx);
         if (came || shell_focus.is_focused(window)) && !focus.contains_focused(window, cx) {

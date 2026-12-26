@@ -14,7 +14,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 use tally_core::dates::clock;
 use tally_core::model::Priority;
-use tally_core::query::{Condition, FIELDS, Field, Match, Query, Takes, WHEN_STATES};
+use tally_core::query::{Condition, FIELDS, Field, Match, Query, Scope, Takes, WHEN_STATES};
 
 use crate::book::{change, library};
 use crate::spot::Spot;
@@ -161,6 +161,34 @@ impl Builder {
         let line = self.line(condition, window, cx);
         if at < self.lines.len() { self.lines[at] = line } else { self.lines.push(line) }
         cx.notify();
+    }
+
+    /// Everywhere, or in one area or project.
+    fn place(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let this = cx.entity().downgrade();
+        let state = library(cx).state();
+        let mut places = vec![("Everywhere".to_string(), Scope::default())];
+        let of = |kind: &str, id: &str| Scope { kind: kind.into(), id: Some(id.into()) };
+        let projects = |area: Option<&str>| state.projects.iter().filter(|p| p.area_id.as_deref() == area).map(|p| (p.name.clone(), of("project", &p.id))).collect::<Vec<_>>();
+        places.extend(projects(None));
+        for area in &state.areas {
+            places.push((area.name.clone(), of("area", &area.id)));
+            places.extend(projects(Some(&area.id)));
+        }
+        let now = self.query.scope.clone();
+        let name = places.iter().find(|(_, scope)| *scope == now).map_or("Somewhere deleted".to_string(), |(name, _)| name.clone());
+        Button::new("where").outline().small().label(name).dropdown_caret(true).dropdown_menu(move |menu, _, _| {
+            places.iter().fold(menu.scrollable(true).max_h(px(360.)), |menu, (name, scope)| {
+                let (this, scope) = (this.clone(), scope.clone());
+                let icon = match scope.kind.as_str() { "area" => "box", "project" => "hash", _ => "layers" };
+                menu.item(PopupMenuItem::new(name.clone()).icon(Icon::new(FileIcon(icon))).checked(scope == now).on_click(move |_, _, cx| {
+                    _ = this.update(cx, |this, cx| {
+                        this.query.scope = scope.clone();
+                        cx.notify();
+                    });
+                }))
+            })
+        })
     }
 
     /// What is asked for now.
@@ -316,6 +344,7 @@ impl Render for Builder {
                 }))
             }))))
             .child(h_flex().child(label("Title has")).child(div().flex_1().child(Input::new(&self.text))))
+            .child(h_flex().child(label("Where")).child(self.place(cx)))
             .child(
                 h_flex()
                     .child(label("Match"))

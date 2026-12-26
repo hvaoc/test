@@ -546,7 +546,7 @@ fn a_list_is_grouped_sorted_and_filtered(cx: &mut TestAppContext) {
     use crate::groups::{ByDate, Filter, Grouping, Sorting};
     let mut run = run(cx);
     let (spot, _, ids) = run.laid_out(Display::default(), &[("b", Some(0), None), ("c", None, None), ("a", Some(3), None)]);
-    let mut shown = |run: &mut Run, display: Display| {
+    let shown = |run: &mut Run, display: Display| {
         run.cx.update(|_, cx| crate::layouts::set_display(&spot, display, cx));
         run.cx.run_until_parked();
         let page = run.page();
@@ -609,4 +609,18 @@ fn it_is_drawn_larger_and_smaller(cx: &mut TestAppContext) {
     assert!((size(&mut run) - 14.4).abs() < 0.01);
     run.keys(&format!("{m}-0"));
     assert_eq!(size(&mut run), 16.);
+}
+
+#[gpui::test]
+fn search_can_keep_to_the_list_in_front(cx: &mut TestAppContext) {
+    use dotts_shell::search::{Ask, Scope};
+    let mut run = run(cx);
+    let whole = run.add("Zyzzyva jam", None);
+    run.add("Zyzzyva peel", Some(&whole));
+    let found = |scope| dotts_shell::search::search(&[], &Ask { scope, ..Ask::words("zyzzyva") }).hits;
+    run.show(&Spot::List(SmartList::Today), false);
+    assert_eq!((found(Scope::All), found(Scope::Here)), (2, 2));
+    let project = run.cx.update(|_, cx| library(cx).state().projects[0].id.clone());
+    run.show(&Spot::Project(project), false);
+    assert_eq!((found(Scope::All), found(Scope::Here)), (2, 0));
 }

@@ -52,7 +52,7 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 pub struct Page {
-    spot: Spot,
+    pub(crate) spot: Spot,
     rows: Vec<Row>,
     now: Now,
     /// The to-dos whose parts are shown.
