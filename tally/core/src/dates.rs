@@ -91,9 +91,53 @@ pub fn clock(minutes: u32) -> String {
     format!("{shown}:{minute:02} {}", if hour < 12 { "AM" } else { "PM" })
 }
 
+/// The minutes after midnight of a time as people write one: "9", "9:30",
+/// "9.30 pm", "2130".
+pub fn read_clock(text: &str) -> Option<u32> {
+    let text = text.trim().to_lowercase().replace(". ", "").replace('.', ":");
+    let (digits, half) = match text.find(|c: char| c.is_alphabetic()) {
+        Some(at) => (text[..at].trim(), Some(text[at..].replace([':', ' '], ""))),
+        None => (text.as_str(), None),
+    };
+    let (hour, minute) = match digits.split_once(':') {
+        Some((hour, minute)) if minute.len() == 2 => (hour, minute),
+        Some(_) => return None,
+        None if digits.len() > 2 && digits.is_ascii() => digits.split_at(digits.len() - 2),
+        None => (digits, "0"),
+    };
+    let (hour, minute): (u32, u32) = (hour.parse().ok()?, minute.parse().ok()?);
+    let hour = match half.as_deref() {
+        None => hour,
+        Some("am" | "a") if (1..=12).contains(&hour) => hour % 12,
+        Some("pm" | "p") if (1..=12).contains(&hour) => hour % 12 + 12,
+        Some(_) => return None,
+    };
+    (hour < 24 && minute < 60).then_some(hour * 60 + minute)
+}
+
+/// "45 min", "1 h", "1 h 30 min".
+pub fn length(minutes: u32) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_time_is_read_as_people_write_it() {
+        for (text, minutes) in [("9", 540), ("9:30", 570), (" 9.30 PM", 1290), ("12am", 0), ("12 pm", 720), ("2130", 1290), ("930", 570), ("9 p.m.", 1260), ("9:05 AM", 545)] {
+            assert_eq!(read_clock(text), Some(minutes), "{text}");
+        }
+        for text in ["", "noon", "25", "9:7", "9:75", "13 pm", "9 o'clock", "é90"] {
+            assert_eq!(read_clock(text), None, "{text}");
+        }
+        assert_eq!((length(45), length(60), length(90)), ("45 min".into(), "1 h".into(), "1 h 30 min".into()));
+    }
 
     #[test]
     fn names_days_from_today() {

@@ -198,7 +198,7 @@ pub fn code<'a>(kind: &str, text: &'a str) -> &'a str {
 }
 
 /// What goes into an address after a `=`.
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     text.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 

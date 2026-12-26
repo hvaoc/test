@@ -404,6 +404,9 @@ impl Page {
         if let Some(minutes) = task.start_minutes {
             about.push(small("clock", dates::clock(minutes), muted).into_any_element());
         }
+        if !task.location.is_empty() {
+            about.push(small("map-pin", task.location.split(',').next().unwrap_or_default().to_string(), muted).into_any_element());
+        }
         if library.has_note(&task.id) {
             about.push(small("text-align-start", String::new(), muted).into_any_element());
         }

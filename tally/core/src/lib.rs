@@ -18,6 +18,7 @@ pub mod notes;
 #[cfg(not(target_family = "wasm"))]
 pub mod old;
 pub mod ordering;
+pub mod places;
 pub mod query;
 pub mod rank;
 pub mod record;

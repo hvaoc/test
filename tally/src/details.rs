@@ -34,6 +34,11 @@ pub struct Details {
     check: Entity<InputState>,
     part: Entity<InputState>,
     tag: Entity<InputState>,
+    time: Entity<InputState>,
+    place: Entity<InputState>,
+    /// Places like the one being typed, and the asking for them.
+    places: Vec<String>,
+    looking: Option<gpui_kit::Task<()>>,
     /// Which day is being picked, and the calendar it is picked on.
     when: Entity<CalendarState>,
     deadline: Entity<CalendarState>,
@@ -70,6 +75,21 @@ fn moved(at: usize, before: &str, now: &str) -> usize {
     if at >= before.len() - end { now.len() - (before.len() - at) } else { now.len() - end }
 }
 
+fn clock(task: &Task) -> String {
+    task.start_minutes.map(dates::clock).unwrap_or_default()
+}
+
+/// A time is of a day: of today, when there was none.
+fn set_time(task: &mut Task, minutes: Option<u32>) {
+    if minutes.is_some() && task.when.as_deref().is_none_or(|when| when == tally_core::model::when::SOMEDAY) {
+        task.when = Some(tally_core::model::when::TODAY.into());
+    }
+    if minutes.is_none() {
+        task.duration_minutes = None;
+    }
+    task.start_minutes = minutes;
+}
+
 fn civil(day: Option<&str>) -> Date {
     Date::Single(day.and_then(|day| day.parse().ok()))
 }
@@ -82,6 +102,9 @@ impl Details {
         let note = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 24).placeholder("Notes").default_value(words));
         let field = |words: &'static str, window: &mut Window, cx: &mut Context<Self>| cx.new(|cx| InputState::new(window, cx).placeholder(words));
         let (check, part, tag) = (field("Add an item", window, cx), field("Add a sub-to-do", window, cx), field("New tag", window, cx));
+        let (time, place) = (field("Add a time", window, cx), field("Add a place", window, cx));
+        time.update(cx, |field, cx| field.set_value(clock(&task), window, cx));
+        place.update(cx, |field, cx| field.set_value(task.location.clone(), window, cx));
         let calendar = |day: Option<&str>, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| {
                 let mut calendar = CalendarState::new(window, cx);
@@ -123,6 +146,17 @@ impl Details {
                     cx,
                 );
             }),
+            cx.subscribe_in(&time, window, |this: &mut Self, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    this.keep_time(window, cx);
+                }
+            }),
+            cx.subscribe_in(&place, window, |this: &mut Self, field, event: &InputEvent, window, cx| match event {
+                // Not for what was put there by the app.
+                InputEvent::Change if field.read(cx).focus_handle(cx).is_focused(window) => this.look_for_places(window, cx),
+                InputEvent::Blur | InputEvent::PressEnter { .. } => this.keep_place(cx),
+                _ => {}
+            }),
             cx.subscribe(&when, |this: &mut Self, _, event: &CalendarEvent, cx| {
                 let CalendarEvent::Selected(date) = event;
                 this.picked(*date, menus::set_when, cx);
@@ -142,7 +176,7 @@ impl Details {
         ];
         team::team(cx).update(cx, |team, cx| team.look_at(&id, cx));
         let base = library(cx).note_base(&id).unwrap_or_default();
-        Details { id, title, note, check, part, tag, when, deadline, picking: None, base, caret: None, typed: (false, false), saving: None, _subscriptions: subscriptions }
+        Details { id, title, note, check, part, tag, time, place, places: Vec::new(), looking: None, when, deadline, picking: None, base, caret: None, typed: (false, false), saving: None, _subscriptions: subscriptions }
     }
 
     /// As if typed, for the tests.
@@ -205,6 +239,80 @@ impl Details {
         }
     }
 
+    /// The time as typed. One that is none is put back as it was.
+    fn keep_time(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let words = self.time.read(cx).value().trim().to_string();
+        let Some(task) = library(cx).task(&self.id).cloned() else { return };
+        let minutes = dates::read_clock(&words);
+        if (minutes.is_some() || words.is_empty()) && minutes != task.start_minutes {
+            change(cx, |l| l.edit_task(&self.id, |t| set_time(t, minutes)));
+        }
+        let now = library(cx).task(&self.id).map(clock).unwrap_or_default();
+        self.time.update(cx, |field, cx| field.set_value(now, window, cx));
+    }
+
+    fn keep_place(&mut self, cx: &mut Context<Self>) {
+        let words = self.place.read(cx).value().trim().to_string();
+        if library(cx).task(&self.id).is_some_and(|task| task.location != words) {
+            change(cx, |l| l.edit_task(&self.id, |t| t.location = words));
+        }
+    }
+
+    /// Ask for places once the typing pauses; without the network there are
+    /// none, and what is typed is the place.
+    fn look_for_places(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let words = self.place.read(cx).value().to_string();
+        let wire = team::team(cx).read(cx).wire.clone();
+        self.looking = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            let found = cx.background_spawn(async move { tally_core::places::find(&wire, &words).await }).await.unwrap_or_default();
+            _ = this.update(cx, |this, cx| {
+                this.places = found;
+                cx.notify();
+            });
+        }));
+    }
+
+    fn time(&self, task: &Task, cx: &App) -> AnyElement {
+        let (id, now) = (task.id.clone(), task.duration_minutes);
+        h_flex()
+            .child(div().w(px(96.)).child(Input::new(&self.time).small().appearance(false).disabled(book::locked(cx))))
+            .when(task.start_minutes.is_some(), |this| {
+                this.child(Button::new("length").ghost().small().label(now.map_or("No length".into(), dates::length)).dropdown_menu(move |menu, _, _| {
+                    [None, Some(15), Some(30), Some(45), Some(60), Some(90), Some(120), Some(180), Some(240)].into_iter().fold(menu, |menu, length| {
+                        let id = id.clone();
+                        menu.item(PopupMenuItem::new(length.map_or("No length".into(), dates::length)).checked(length == now).on_click(move |_, _, cx| _ = change(cx, |l| l.edit_task(&id, |t| t.duration_minutes = length))))
+                    })
+                }))
+            })
+            .into_any_element()
+    }
+
+    /// The places found, under the field while one is being typed.
+    fn found(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        if self.places.is_empty() || !self.place.read(cx).focus_handle(cx).is_focused(window) {
+            return None;
+        }
+        let muted = cx.theme().muted_foreground;
+        Some(
+            v_flex()
+                .children(self.places.iter().enumerate().map(|(n, place)| {
+                    let to = place.clone();
+                    // On the press: the click would come after the field is left.
+                    h_flex().id(("place", n)).gap_2().px_2().py_1().rounded(cx.theme().radius).text_sm().hover(|this| this.bg(cx.theme().accent)).child(Icon::new(FileIcon("map-pin")).size(px(14.)).flex_none().text_color(muted)).child(div().flex_1().min_w_0().child(place.clone())).on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        (this.places, this.looking) = (Vec::new(), None);
+                        this.place.update(cx, |field, cx| field.set_value(to.clone(), window, cx));
+                        this.looking = None;
+                        this.keep_place(cx);
+                        cx.notify();
+                    }))
+                }))
+                .child(div().px_2().text_xs().text_color(muted).child("Places from OpenStreetMap contributors")),
+        )
+    }
+
     fn picked(&mut self, date: Date, set: impl FnOnce(&mut Task, Option<String>), cx: &mut Context<Self>) {
         let day = date.start().map(|day| day.to_string());
         change(cx, |l| l.edit_task(&self.id, |task| set(task, day)));
@@ -217,6 +325,11 @@ impl Details {
         let Some(task) = library(cx).task(&self.id).cloned() else { return };
         if !self.typed.0 && self.title.read(cx).value() != task.title {
             self.title.update(cx, |title, cx| title.set_value(task.title.clone(), window, cx));
+        }
+        for (field, words) in [(&self.time, clock(&task)), (&self.place, task.location.clone())] {
+            if !field.read(cx).focus_handle(cx).is_focused(window) && field.read(cx).value() != words {
+                field.update(cx, |field, cx| field.set_value(words, window, cx));
+            }
         }
         if !self.typed.1 && let Ok(now) = library(cx).note(&self.id) {
             let shown = self.note.read(cx).value().to_string();
@@ -347,11 +460,12 @@ impl Details {
 }
 
 impl Render for Details {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(task) = library(cx).task(&self.id).cloned() else { return div().into_any_element() };
         let (now, locked) = (settings::now(), book::locked(cx));
         let id = task.id.clone();
         let (when, deadline) = (self.day(Picking::When, &task, &now, cx).into_any_element(), self.day(Picking::Deadline, &task, &now, cx).into_any_element());
+        let (time, found) = (self.time(&task, cx), self.found(window, cx));
         let library = library(cx);
         let project = task.project_id.as_deref().and_then(|id| library.project(id));
         let area = task.area_id.as_deref().and_then(|id| library.area(id));
@@ -405,8 +519,11 @@ impl Render for Details {
         });
         let fields = v_flex()
             .child(line("When", when))
+            .child(line("Time", time))
             .child(line("Deadline", deadline))
             .child(line("Priority", priority.into_any_element()))
+            .child(line("Place", div().flex_1().child(Input::new(&self.place).small().appearance(false).disabled(locked)).into_any_element()))
+            .children(found)
             .child(line("List", home.into_any_element()))
             .child(line("Tags", tags.into_any_element()))
             .child(line("", Input::new(&self.tag).xsmall().appearance(false).into_any_element()));
@@ -472,6 +589,16 @@ mod tests {
     use core::prelude::v1::test;
 
     use super::*;
+
+    #[test]
+    fn a_time_is_of_a_day() {
+        let mut task = Task::default();
+        set_time(&mut task, Some(540));
+        assert_eq!((task.when.as_deref(), task.start_minutes), (Some("today"), Some(540)));
+        task.duration_minutes = Some(30);
+        set_time(&mut task, None);
+        assert_eq!((task.when.as_deref(), task.start_minutes, task.duration_minutes), (Some("today"), None, None));
+    }
 
     #[test]
     fn a_caret_stays_with_its_words() {
