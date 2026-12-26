@@ -431,6 +431,11 @@ const SHARED: [Shared; 3] = [
 
 fn take_settings(cx: &mut App) {
     let theirs = library(cx).store.shared_settings().unwrap_or_default();
+    take(&theirs, cx);
+}
+
+/// Those of `theirs` this app has, as they are there.
+pub fn take(theirs: &serde_json::Map<String, Value>, cx: &mut App) {
     let now = kept::current::<Tally>();
     let mut then = now.clone();
     for (key, _, set) in SHARED {

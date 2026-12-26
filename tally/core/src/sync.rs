@@ -592,20 +592,14 @@ impl Library {
         Ok(self.store.pending(1)?.is_empty() && self.store.unsent_docs()?.is_empty())
     }
 
-    /// Everything of `other` put here too.
+    /// Everything of `other` put here too. Of what is in both, the later
+    /// stays.
     pub fn bring(&mut self, other: &Library) -> Result<()> {
-        let state = other.state();
-        self.store.put_all(&state.areas)?;
-        self.store.put_all(&state.projects)?;
-        self.store.put_all(&state.headings)?;
-        self.store.put_all(&state.tasks)?;
-        self.store.put_all(&state.views)?;
-        for tag in &state.tags {
-            self.store.set_tag(tag, true)?;
-        }
+        self.store.bring(&other.store)?;
+        let examples: std::collections::HashMap<_, _> = crate::sample::build("2026-01-01", 0.).notes.into_iter().collect();
         for task in other.store.noted()? {
             let scope = notes::scope(&task);
-            self.store.doc_bring(&scope, &other.store.doc_since(&scope, &[])?)?;
+            self.store.doc_bring(&scope, &other.store.doc_since(&scope, &[])?, examples.get(&task).map_or("", String::as_str))?;
         }
         self.reload()
     }

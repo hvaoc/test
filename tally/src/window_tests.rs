@@ -468,3 +468,23 @@ fn signs_in_and_keeps_in_step(cx: &mut TestAppContext) {
     run.cx.run_until_parked();
     assert_eq!(run.cx.update(|_, cx| titles(cx).len()), samples);
 }
+
+#[gpui::test]
+fn the_older_apps_to_dos_are_brought_and_what_cannot_be_is_said(cx: &mut TestAppContext) {
+    let mut run = run(cx);
+    let folder = std::env::temp_dir().join(format!("tally-older-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let before = run.cx.update(|_, cx| library(cx).state().tasks.len());
+    run.cx.update(|window, cx| crate::import::bring(folder.clone(), window, cx));
+    run.cx.run_until_parked();
+    assert_eq!(run.cx.update(|_, cx| library(cx).state().tasks.len()), before);
+
+    let id = {
+        let mut old = tally_core::Library::open(&folder.join("records.db")).unwrap();
+        old.add_task(|t| (t.title, t.when) = ("From before".into(), Some(when::TODAY.into()))).unwrap()
+    };
+    run.cx.update(|window, cx| crate::import::bring(folder.clone(), window, cx));
+    run.cx.run_until_parked();
+    assert_eq!(run.cx.update(|_, cx| library(cx).task(&id).unwrap().title.clone()), "From before");
+    std::fs::remove_dir_all(&folder).unwrap();
+}

@@ -15,6 +15,8 @@ pub mod model;
 #[cfg(not(target_family = "wasm"))]
 pub mod net;
 pub mod notes;
+#[cfg(not(target_family = "wasm"))]
+pub mod old;
 pub mod ordering;
 pub mod query;
 pub mod rank;
@@ -34,6 +36,8 @@ pub enum Error {
     Query(String),
     /// A notes document that could not be read.
     Notes(String),
+    /// What the older app kept could not be brought.
+    Old(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -45,6 +49,7 @@ impl std::fmt::Display for Error {
             Error::Json(e) => write!(f, "a stored value: {e}"),
             Error::Query(e) => write!(f, "the query: {e}"),
             Error::Notes(e) => write!(f, "the notes: {e}"),
+            Error::Old(e) => write!(f, "the older app’s to-dos: {e}"),
         }
     }
 }

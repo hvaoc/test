@@ -204,9 +204,22 @@ impl Store {
         Ok(())
     }
 
-    /// A document of another library, whole, as if written here.
-    pub(crate) fn doc_bring(&self, scope: &str, state: &[u8]) -> Result<()> {
+    /// A document of another library, whole, as if written here. Two notes
+    /// begun apart would both be kept, one after the other: so where they
+    /// read the same, or this one is only the `example`, it makes way.
+    pub(crate) fn doc_bring(&self, scope: &str, state: &[u8], example: &str) -> Result<()> {
         let kept = Kept::load(self.db(), scope)?;
+        let theirs = Kept { doc: Doc::new(), scope: scope.into() };
+        theirs.merge(state)?;
+        let (here, there) = (kept.doc.transact().state_vector(), theirs.doc.transact().state_vector());
+        if there.iter().all(|(client, clock)| here.get(client) >= *clock) && !there.is_empty() {
+            return Ok(());
+        }
+        let apart = there.iter().all(|(client, _)| !here.contains_client(client));
+        let text = kept.text();
+        if apart && (text == theirs.text() || text == example) {
+            kept.write("");
+        }
         kept.merge(state)?;
         kept.edited(self.db())
     }

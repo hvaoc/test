@@ -81,13 +81,15 @@ impl Library {
     /// did become one when they are synced.
     pub fn add_samples(&mut self, today: &str) -> Result<()> {
         let sample = sample::build(today, now());
-        self.store.put_all(&sample.state.areas)?;
-        self.store.put_all(&sample.state.projects)?;
-        self.store.put_all(&sample.state.headings)?;
-        self.store.put_all(&sample.state.tasks)?;
-        for tag in &sample.state.tags {
-            self.store.set_tag(tag, true)?;
-        }
+        // Older than anything anyone does, so that no device's examples ever
+        // take the place of what was made of them on another.
+        self.store.long_ago(|store| {
+            store.put_all(&sample.state.areas)?;
+            store.put_all(&sample.state.projects)?;
+            store.put_all(&sample.state.headings)?;
+            store.put_all(&sample.state.tasks)?;
+            sample.state.tags.iter().try_for_each(|tag| store.set_tag(tag, true).map(|_| ()))
+        })?;
         for (task, note) in &sample.notes {
             self.store.set_note(task, note)?;
         }

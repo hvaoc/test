@@ -269,11 +269,7 @@ impl Store {
             }
             op.time = self.clock.local();
             if apply(&tx, &op)? {
-                execute(
-                    &tx,
-                    "INSERT INTO oplog(optype,kind,id,field,elem,value,present,hlc) VALUES(?,?,?,?,?,?,?,?)",
-                    params![op.op, op.kind, op.id, op.field, op.element, op.value, op.present, op.time.to_string()],
-                )?;
+                log(&tx, &op)?;
                 touch(&mut touched, &op);
             }
         }
@@ -434,6 +430,45 @@ impl Store {
         Ok(any)
     }
 
+    /// Everything of `other` here too, each change as late as it was made
+    /// there: what was changed later here stays. All of it is to be sent.
+    pub(crate) fn bring(&mut self, other: &Store) -> Result<()> {
+        let mut ops = Vec::new();
+        for (op, sql) in [
+            ("presence", "SELECT kind,id,'','','',present,hlc FROM presence"),
+            ("field", "SELECT kind,id,field,'',value,0,hlc FROM fields"),
+            ("set", "SELECT kind,id,field,elem,'',present,hlc FROM setelems"),
+        ] {
+            let mut query = other.db.prepare(sql)?;
+            let rows = query.query_map([], |r| Ok(Op { op: op.into(), kind: r.get(0)?, id: r.get(1)?, field: r.get(2)?, element: r.get(3)?, value: r.get(4)?, present: r.get(5)?, time: Hlc::parse(&r.get::<_, String>(6)?) }))?;
+            for row in rows {
+                ops.push(row?);
+            }
+        }
+        // As they were made, so that a server is told of them in turn.
+        ops.sort_by(|a, b| a.time.cmp(&b.time));
+        let tx = self.db.transaction()?;
+        let mut touched = BTreeMap::new();
+        for op in &ops {
+            self.clock.witness(&op.time);
+            if apply(&tx, op)? {
+                log(&tx, op)?;
+                touch(&mut touched, op);
+            }
+        }
+        self.appended = self.appended.max(other.appended);
+        finish(tx, &touched, &self.clock, self.appended)
+    }
+
+    /// Do `f` as if it were the beginning of time, so that anything anyone
+    /// did or does is later.
+    pub(crate) fn long_ago<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let now = std::mem::replace(&mut self.clock.now, || 1);
+        let done = f(self);
+        self.clock.now = now;
+        done
+    }
+
     /// How far into the server's log this device has read.
     pub fn cursor(&self) -> Result<i64> {
         Ok(meta(&self.db, "cursor")?.and_then(|c| c.parse().ok()).unwrap_or(0))
@@ -563,6 +598,16 @@ fn apply(tx: &Transaction, op: &Op) -> Result<bool> {
         // A newer app's; this one has no place for it.
         _ => Ok(false),
     }
+}
+
+/// A change to be sent.
+fn log(tx: &Transaction, op: &Op) -> Result<()> {
+    execute(
+        tx,
+        "INSERT INTO oplog(optype,kind,id,field,elem,value,present,hlc) VALUES(?,?,?,?,?,?,?,?)",
+        params![op.op, op.kind, op.id, op.field, op.element, op.value, op.present, op.time.to_string()],
+    )?;
+    Ok(())
 }
 
 /// The to-dos to project again, and whether their titles may have changed.

@@ -2,7 +2,8 @@
 
 use dotts_shell::icons::FileIcon;
 use dotts_shell::settings;
-use gpui_kit::component::Icon;
+use gpui_kit::component::button::Button;
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::component::setting::{NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage};
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
@@ -74,6 +75,11 @@ fn general() -> SettingPage {
             SettingField::number_input(hours, |_| settings::with(|s: &Tally| f64::from(s.day_start_hour)), |hour, cx| settings::update::<Tally>(cx, |s| s.day_start_hour = hour.clamp(0., 12.) as u32)),
         )
         .description("The hour Today becomes tomorrow, for late nights.")]),
+        SettingGroup::new().title("The older app").items([SettingItem::new(
+            "Import its to-dos",
+            SettingField::render(|_, _, _| Button::new("import").outline().small().label("Import…").on_click(|_, window, cx| crate::import::ask(window, cx))),
+        )
+        .description("To-dos, projects, notes and views from the Tally that was on this device before.")]),
     ])
 }
 

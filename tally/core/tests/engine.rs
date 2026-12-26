@@ -2,6 +2,7 @@
 //! this one.
 
 use serde_json::{Value, json};
+use tally_core::Library;
 use tally_core::record::{Cond, Filter, Op, Store};
 use tally_core::{Priority, Project, Task};
 
@@ -208,4 +209,40 @@ fn taken_whole_when_the_server_has_forgotten() {
     let mut there = titles(&server);
     there.sort();
     assert_eq!(there, now);
+}
+
+#[test]
+fn what_was_made_of_the_examples_elsewhere_stays() {
+    let mut mac = Library::in_memory().unwrap();
+    let mut phone = Library::in_memory().unwrap();
+    phone.add_samples("2026-12-20").unwrap();
+    let noted: Vec<String> = phone.store.noted().unwrap();
+    let (first, second) = (noted[0].clone(), noted[1].clone());
+    phone.toggle_task(&first).unwrap();
+    phone.set_note(&first, "My own words").unwrap();
+    // Later, on a device that only has the examples.
+    mac.add_samples("2026-12-26").unwrap();
+    let untouched = mac.note(&second).unwrap();
+    mac.bring(&phone).unwrap();
+    assert_eq!(mac.task(&first).unwrap().status, tally_core::Status::Completed);
+    assert_eq!((mac.note(&first).unwrap(), mac.note(&second).unwrap()), ("My own words".into(), untouched.clone()));
+    // Again, and after both went on.
+    phone.set_note(&first, "My own words, and more").unwrap();
+    mac.set_note(&first, "So: My own words").unwrap();
+    mac.bring(&phone).unwrap();
+    mac.bring(&phone).unwrap();
+    assert_eq!((mac.note(&first).unwrap(), mac.note(&second).unwrap()), ("So: My own words, and more".into(), untouched));
+}
+
+#[test]
+fn a_folder_without_the_older_apps_to_dos_is_said() {
+    let folder = std::env::temp_dir().join(format!("tally-no-old-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut library = Library::in_memory().unwrap();
+    assert!(library.bring_old(&folder).is_err());
+    std::fs::write(folder.join("records.db"), "not a database, by far").unwrap();
+    assert!(library.bring_old(&folder).is_err());
+    assert!(library.is_empty());
+    assert_eq!(std::fs::read(folder.join("records.db")).unwrap(), b"not a database, by far");
+    std::fs::remove_dir_all(&folder).unwrap();
 }

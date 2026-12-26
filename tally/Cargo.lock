@@ -7278,6 +7278,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-io",
+ "dirs 6.0.0",
  "dotts-shell",
  "dotts-views",
  "futures-channel",

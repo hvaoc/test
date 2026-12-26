@@ -37,6 +37,8 @@ futures-util = { version = "0.3", default-features = false }
 # An invitation's link, to point a phone at.
 qrcode = { version = "0.15", default-features = false }
 log = "0.4"
+# Where the older app kept its to-dos.
+dirs = "6"
 # The kit's calendar counts days in jiff.
 jiff = "1.0"
 
