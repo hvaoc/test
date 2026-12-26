@@ -5,12 +5,23 @@ edition = "2024"
 publish = false
 
 [dependencies]
+base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "wasmbind"] }
 getrandom = "0.4"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 yrs = "0.28"
+
+# How calls to the server travel, but in a browser, which has its own way.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+async-io = "2"
+async-tungstenite = { version = "0.35", features = ["smol-runtime", "futures-rustls-platform-verifier"] }
+futures-util = { version = "0.3", default-features = false, features = ["async-await-macro", "sink", "std"] }
+futures-channel = "0.3"
+log = "0.4"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3.6", default-features = false, features = ["gzip", "json", "platform-verifier", "rustls-no-provider"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }

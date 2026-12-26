@@ -14,7 +14,8 @@ use crate::canon::canon;
 use crate::record::Store;
 use crate::{Error, Result};
 
-pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS docs (scope TEXT PRIMARY KEY, state BLOB NOT NULL);";
+pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS docs (scope TEXT PRIMARY KEY, state BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS unsent (scope TEXT PRIMARY KEY, edit INTEGER NOT NULL);";
 
 pub const SETTINGS: &str = "settings";
 /// The text inside a note's document.
@@ -51,6 +52,31 @@ impl Kept {
         let state = self.doc.transact().encode_state_as_update_v1(&StateVector::default());
         db.execute("INSERT OR REPLACE INTO docs(scope,state) VALUES(?,?)", params![self.scope, state])?;
         Ok(())
+    }
+
+    /// Kept, and to be sent.
+    fn edited(&self, db: &Connection) -> Result<()> {
+        self.keep(db)?;
+        db.execute("INSERT INTO unsent(scope,edit) VALUES(?,1) ON CONFLICT(scope) DO UPDATE SET edit=edit+1", [&self.scope])?;
+        Ok(())
+    }
+
+    /// Only the stretch that changed is written, so what someone else
+    /// typed elsewhere stays.
+    fn write(&self, now: &str) {
+        let before = self.text();
+        let (start, end_before, end_now) = changed(&before, now);
+        let utf16 = |s: &str| s.encode_utf16().count() as u32;
+        let text = self.doc.get_or_insert_text(BODY);
+        let mut tx = self.doc.transact_mut();
+        let at = utf16(&before[..start]);
+        let removed = utf16(&before[start..end_before]);
+        if removed > 0 {
+            text.remove_range(&mut tx, at, removed);
+        }
+        if end_now > start {
+            text.insert(&mut tx, at, &now[start..end_now]);
+        }
     }
 
     fn text(&self) -> String {
@@ -91,29 +117,39 @@ impl Store {
         Ok(noted)
     }
 
-    /// The notes as they now read. Only the stretch that changed is
-    /// written, so what someone else typed elsewhere in them stays.
+    /// The notes as they now read.
     pub fn set_note(&self, task: &str, now: &str) -> Result<()> {
         let kept = Kept::load(self.db(), &scope(task))?;
-        let before = kept.text();
-        if before == now {
+        if kept.text() == now {
             return Ok(());
         }
-        let (start, end_before, end_now) = changed(&before, now);
-        let utf16 = |s: &str| s.encode_utf16().count() as u32;
-        let text = kept.doc.get_or_insert_text(BODY);
-        {
-            let mut tx = kept.doc.transact_mut();
-            let at = utf16(&before[..start]);
-            let removed = utf16(&before[start..end_before]);
-            if removed > 0 {
-                text.remove_range(&mut tx, at, removed);
-            }
-            if end_now > start {
-                text.insert(&mut tx, at, &now[start..end_now]);
-            }
+        kept.write(now);
+        kept.edited(self.db())
+    }
+
+    /// The notes as they now read to someone who began from `base`, a
+    /// [`Store::doc_since`] of then. What others wrote meanwhile stays, and
+    /// the notes with both are given back.
+    pub fn edit_note(&self, task: &str, base: &[u8], now: &str) -> Result<String> {
+        let kept = Kept::load(self.db(), &scope(task))?;
+        let doc = Doc::with_options(Options { offset_kind: OffsetKind::Utf16, ..Options::with_client_id(ClientID::new(crate::random_u64() >> 32)) });
+        let then = Kept { doc, scope: kept.scope.clone() };
+        if !base.is_empty() {
+            then.merge(base)?;
         }
-        kept.keep(self.db())
+        if kept.text() == then.text() {
+            self.set_note(task, now)?;
+            return Ok(now.into());
+        }
+        if then.text() == now {
+            return Ok(kept.text());
+        }
+        let had = then.doc.transact().state_vector();
+        then.write(now);
+        let edit = then.doc.transact().encode_state_as_update_v1(&had);
+        kept.merge(&edit)?;
+        kept.edited(self.db())?;
+        Ok(kept.text())
     }
 
     /// The settings shared between one person's devices.
@@ -132,7 +168,7 @@ impl Store {
         let map = kept.doc.get_or_insert_map(SETTINGS);
         let any = Any::from_json(&canon(value)).map_err(|e| Error::Notes(e.to_string()))?;
         map.insert(&mut kept.doc.transact_mut(), key, any);
-        kept.keep(self.db())
+        kept.edited(self.db())
     }
 
     // ---- syncing: each side says what it has, and gets what it lacks
@@ -152,6 +188,36 @@ impl Store {
         kept.merge(update)?;
         kept.keep(self.db())
     }
+}
+
+impl Store {
+    /// The documents changed here and not sent, each with the number of its
+    /// last change.
+    pub fn unsent_docs(&self) -> Result<Vec<(String, i64)>> {
+        let mut query = self.db().prepare_cached("SELECT scope,edit FROM unsent ORDER BY scope")?;
+        Ok(query.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Sent, as it was at `edit`: a change since then is still to go.
+    pub fn doc_sent(&self, scope: &str, edit: i64) -> Result<()> {
+        self.db().execute("DELETE FROM unsent WHERE scope=? AND edit=?", params![scope, edit])?;
+        Ok(())
+    }
+
+    /// A document of another library, whole, as if written here.
+    pub(crate) fn doc_bring(&self, scope: &str, state: &[u8]) -> Result<()> {
+        let kept = Kept::load(self.db(), scope)?;
+        kept.merge(state)?;
+        kept.edited(self.db())
+    }
+}
+
+/// What a holder of `has` lacks of the whole document `state`.
+pub fn lacks(state: &[u8], has: &[u8]) -> Result<Vec<u8>> {
+    let kept = Kept { doc: Doc::new(), scope: String::new() };
+    kept.merge(state)?;
+    let has = if has.is_empty() { StateVector::default() } else { StateVector::decode_v1(has).map_err(|e| Error::Notes(e.to_string()))? };
+    Ok(kept.doc.transact().encode_state_as_update_v1(&has))
 }
 
 /// Where two texts differ: the start in both, then the end in each. Always

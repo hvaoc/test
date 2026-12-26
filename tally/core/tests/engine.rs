@@ -175,3 +175,37 @@ fn a_database_is_the_same_after_closing() {
     drop(s);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn taken_whole_when_the_server_has_forgotten() {
+    // Both know `a` and `b`.
+    let (mut here, mut server) = (store(), store());
+    for id in ["a", "b"] {
+        add(&mut here, id, |_| {});
+    }
+    pull(&mut here, &mut server);
+    // `b` is deleted there, and even that is forgotten. Here `a` and `b`
+    // are changed, and `c` is new.
+    let mut fresh = store();
+    add(&mut fresh, "a", |_| {});
+    let whole: Vec<Op> = fresh.pending(100).unwrap().into_iter().map(|(_, op)| op).collect();
+    here.set_note("a", "kept").unwrap();
+    // Later by the clock, which counts in milliseconds.
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    for id in ["a", "b", "c"] {
+        add(&mut here, id, |t| t.title = format!("{id} here"));
+    }
+    let dropped: Vec<i64> = here.pending(100).unwrap().iter().filter(|(_, op)| op.id == "b").map(|(n, _)| *n).collect();
+    here.rebuild(&whole, &dropped).unwrap();
+    let mut now = titles(&here);
+    now.sort();
+    assert_eq!(now, ["a here", "c here"]);
+    assert_eq!(here.note("a").unwrap(), "kept");
+    // What is unsent still goes, and gives the server the same.
+    let mut server = store();
+    server.apply_remote(&whole).unwrap();
+    pull(&mut here, &mut server);
+    let mut there = titles(&server);
+    there.sort();
+    assert_eq!(there, now);
+}

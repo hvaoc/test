@@ -199,6 +199,23 @@ impl Library {
         Ok(())
     }
 
+    /// A note as it is, for [`Library::edit_note`] to begin from.
+    pub fn note_base(&self, task: &str) -> Result<Vec<u8>> {
+        self.store.doc_since(&crate::notes::scope(task), &[])
+    }
+
+    /// [`Library::set_note`] by someone who began from `base`; gives the
+    /// note with what others wrote meanwhile in it.
+    pub fn edit_note(&mut self, task: &str, base: &[u8], text: &str) -> Result<String> {
+        let text = self.store.edit_note(task, base, text)?;
+        if text.trim().is_empty() {
+            self.noted.remove(task);
+        } else {
+            self.noted.insert(task.into());
+        }
+        Ok(text)
+    }
+
     // ---- projects, sections, areas
 
     pub fn project(&self, id: &str) -> Option<&Project> {

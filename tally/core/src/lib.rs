@@ -12,12 +12,15 @@ pub mod hlc;
 pub mod library;
 pub mod lists;
 pub mod model;
+#[cfg(not(target_family = "wasm"))]
+pub mod net;
 pub mod notes;
 pub mod ordering;
 pub mod query;
 pub mod rank;
 pub mod record;
 pub mod sample;
+pub mod sync;
 
 pub use library::Library;
 pub use model::*;

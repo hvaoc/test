@@ -443,10 +443,24 @@ impl Store {
         set_meta(&self.db, "cursor", &cursor.to_string())
     }
 
+    /// The server has forgotten deletions this device never heard of: what
+    /// it holds is taken whole in place of what is here, and what is still
+    /// unsent, but for `dropped`, is put back on top. Notes stay.
+    pub fn rebuild(&mut self, whole: &[Op], dropped: &[i64]) -> Result<()> {
+        self.mark_synced(dropped)?;
+        let unsent: Vec<Op> = self.pending(usize::MAX >> 1)?.into_iter().map(|(_, op)| op).collect();
+        self.db.execute_batch("BEGIN; DELETE FROM fields; DELETE FROM setelems; DELETE FROM presence; DELETE FROM oplog WHERE synced=1; DELETE FROM tasks; DELETE FROM tasks_fts; COMMIT;")?;
+        // A new device, for its own old changes in the copy to be taken.
+        self.clock.node = new_node(&self.db)?;
+        self.apply_remote(whole)?;
+        self.apply_remote(&unsent)?;
+        Ok(())
+    }
+
     /// Everything forgotten; the device is a new one afterwards, so its old
     /// changes read back from a server are taken as another's.
     pub fn wipe(&mut self) -> Result<()> {
-        self.db.execute_batch("BEGIN; DELETE FROM fields; DELETE FROM setelems; DELETE FROM presence; DELETE FROM oplog; DELETE FROM meta; DELETE FROM tasks; DELETE FROM tasks_fts; DELETE FROM docs; COMMIT;")?;
+        self.db.execute_batch("BEGIN; DELETE FROM fields; DELETE FROM setelems; DELETE FROM presence; DELETE FROM oplog; DELETE FROM meta; DELETE FROM tasks; DELETE FROM tasks_fts; DELETE FROM docs; DELETE FROM unsent; COMMIT;")?;
         self.clock = Clock { last: Hlc::default(), node: new_node(&self.db)?, now: self.clock.now };
         self.appended = 0;
         Ok(())
