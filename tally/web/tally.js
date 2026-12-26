@@ -89,3 +89,11 @@ export const ready = () => document.documentElement.setAttribute("data-tally-rea
 
 export const address = () => location.href;
 export const plain_address = () => history.replaceState(null, "", location.pathname);
+
+/// `then` is called when icons that were asked for have come.
+export function icons_came(then) {
+  new PerformanceObserver((got) => {
+    // The answer is read just after it is noted here.
+    if (got.getEntries().some((entry) => entry.name.includes("/assets/"))) setTimeout(then, 50);
+  }).observe({ type: "resource", buffered: true });
+}

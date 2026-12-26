@@ -38,6 +38,7 @@ extern "C" {
     pub fn ready();
     fn address() -> String;
     fn plain_address();
+    fn icons_came(then: &Function);
 }
 
 fn why(error: JsValue) -> String {
@@ -278,6 +279,21 @@ pub fn link() -> Option<String> {
     Some(link)
 }
 
+/// The kit's icons are fetched when they are first drawn, and are there only
+/// for the next drawing.
+fn draw_icons_that_came(cx: &mut App) {
+    let (tell, mut told) = mpsc::unbounded::<()>();
+    let came = Closure::<dyn FnMut()>::new(move || _ = tell.unbounded_send(()));
+    icons_came(came.as_ref().unchecked_ref());
+    came.forget();
+    cx.spawn(async move |cx| {
+        while told.next().await.is_some() {
+            cx.update(|cx| cx.refresh_windows());
+        }
+    })
+    .detach();
+}
+
 #[wasm_bindgen(start)]
 pub async fn start() -> Result<(), JsValue> {
     gpui_kit::platform::web_init();
@@ -295,6 +311,7 @@ pub async fn start() -> Result<(), JsValue> {
     let handle = Application::with_platform(platform).with_http_client(http).with_assets(dotts_shell::assets::Assets).run_embedded(|cx| {
         crate::boot(cx);
         keep_on(cx);
+        draw_icons_that_came(cx);
         crate::open_window(cx);
     });
     // Dropped, it would close the app.
