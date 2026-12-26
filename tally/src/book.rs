@@ -59,16 +59,27 @@ fn trouble(error: &anyhow::Error) -> (Library, Option<SharedString>) {
     (library, Some(format!("Your to-dos would not open, so nothing you do now is saved. {error}").into()))
 }
 
+/// The to-dos kept at `file`, and whether there were none yet.
+pub fn open_at(file: &std::path::Path) -> anyhow::Result<(Library, bool)> {
+    #[cfg(target_family = "wasm")]
+    return crate::web::open(file);
+    #[cfg(not(target_family = "wasm"))]
+    {
+        if let Some(folder) = file.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let new = !file.exists();
+        Ok((Library::open(file)?, new))
+    }
+}
+
 /// The to-dos that are only on this device, with the examples in them the
 /// first time.
 fn own() -> anyhow::Result<Library> {
     let folder = dotts_shell::app::config_dir().filter(|_| dotts_shell::app::info().persist);
     let mut library = match &folder {
         Some(folder) => {
-            std::fs::create_dir_all(folder)?;
-            let file = folder.join("tally.db");
-            let new = !file.exists();
-            let library = Library::open(&file)?;
+            let (library, new) = open_at(&folder.join("tally.db"))?;
             if !new {
                 return Ok(library);
             }
@@ -82,6 +93,11 @@ fn own() -> anyhow::Result<Library> {
 
 /// Show other to-dos in place of these.
 pub fn replace(library: Library, cx: &mut App) {
+    #[cfg(target_family = "wasm")]
+    {
+        crate::web::keep(cx);
+        crate::web::shown();
+    }
     publish(Some(library.shared()));
     book(cx).update(cx, |book, cx| {
         (book.library, book.trouble) = (library, None);
@@ -128,6 +144,8 @@ pub fn take_in(inbox: tally_core::sync::Inbox, cx: &mut App) -> Option<tally_cor
 }
 
 fn set(library: Library, trouble: Option<SharedString>, cx: &mut App) {
+    #[cfg(target_family = "wasm")]
+    crate::web::shown();
     publish(Some(library.shared()));
     let book = cx.new(|_| Book { library, trouble, locked: false });
     cx.set_global(Handle(book));
@@ -172,4 +190,10 @@ pub fn add(cx: &mut App, f: impl FnOnce(&mut Library) -> tally_core::Result<Stri
 /// Whether these to-dos can only be looked at.
 pub fn locked(cx: &App) -> bool {
     book(cx).read(cx).locked
+}
+
+/// The to-dos as the bytes of a file, where they are kept by hand.
+#[cfg(target_family = "wasm")]
+pub fn image(cx: &mut App) -> tally_core::Result<Vec<u8>> {
+    book(cx).update(cx, |book, _| book.library.store.image())
 }

@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use tally_core::sync::{self, Account, Trouble};
 
+use crate::links;
 use crate::team::{self, Going, Team};
 use dotts_shell::icons::FileIcon;
 
@@ -88,7 +89,7 @@ impl Asks for AccountView {
 }
 
 /// Where the older apps look for the server too, until told.
-const SERVER: &str = "http://localhost:8090";
+pub const SERVER: &str = "http://localhost:8090";
 
 fn field(words: &'static str, window: &mut Window, cx: &mut App) -> Entity<InputState> {
     cx.new(|cx| InputState::new(window, cx).placeholder(words))
@@ -134,6 +135,11 @@ impl AccountView {
         }
         let mut this = AccountView { team, step: Step::In, server, name, email, password, new_password, link, bring: None, asked: Asked::default(), _subscriptions: subscriptions };
         this.fill(window, cx);
+        let reset = links::opened("reset", cx);
+        if !reset.is_empty() {
+            this.step = Step::Reset;
+            this.link.update(cx, |field, cx| field.set_value(reset, window, cx));
+        }
         this
     }
 
@@ -191,6 +197,7 @@ impl AccountView {
             Step::Reset => self.ask(
                 async move { sync::reset(&wire, &server, &link, &new_password).await },
                 |this, (), window, cx| {
+                    links::done(cx);
                     this.fill(window, cx);
                     this.step = Step::In;
                     this.asked.said = Some(Ok("Your password is changed. Sign in with the new one.".into()));
@@ -207,6 +214,10 @@ impl AccountView {
             Ok(()) => {
                 self.step = Step::In;
                 self.fill(window, cx);
+                if !links::opened("invite", cx).is_empty() {
+                    // What they signed in for.
+                    window.defer(cx, |window, cx| dotts_shell::settings_window::open_at(Some("workspaces"), window, cx));
+                }
             }
             Err(error) => self.asked.said = Some(Err(format!("The workspace would not open here. {error}").into())),
         }

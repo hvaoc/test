@@ -44,6 +44,11 @@ dirs = "6"
 # The kit's calendar counts days in jiff.
 jiff = "1.0"
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+
 [dev-dependencies]
 async-io = "2"
 gpui = { version = "=0.3.0", features = ["test-support"] }

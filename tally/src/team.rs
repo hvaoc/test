@@ -14,7 +14,11 @@ use gpui_kit::*;
 use serde_json::Value;
 use tally_core::lists::SmartList;
 use tally_core::Library;
-use tally_core::net::{Http, listen};
+#[cfg(not(target_family = "wasm"))]
+pub use tally_core::net::{Http, listen};
+#[cfg(target_family = "wasm")]
+pub use crate::web::{Http, listen};
+use dotts_shell::fs;
 use tally_core::sync::{self, Account, Heard, Presence, Trouble, Workspace};
 
 use crate::book::{self, library};
@@ -81,7 +85,7 @@ fn account_file() -> Option<PathBuf> {
 
 /// The account this device was left signed in to.
 pub fn known() -> Option<Account> {
-    let text = std::fs::read(account_file()?).ok()?;
+    let text = fs::read(account_file()?).ok()?;
     serde_json::from_slice(&text).inspect_err(|e| log::error!("tally: the account can't be read: {e}")).ok()
 }
 
@@ -90,17 +94,17 @@ pub fn known() -> Option<Account> {
 fn keep(account: Option<&Account>) {
     let Some(file) = account_file() else { return };
     let done = match account {
-        None if file.exists() => std::fs::remove_file(&file),
+        None if fs::exists(&file) => fs::remove_file(&file),
         None => Ok(()),
         Some(account) => (|| {
             let new = file.with_extension("new");
-            _ = std::fs::remove_file(&new);
-            let mut options = std::fs::OpenOptions::new();
+            _ = fs::remove_file(&new);
+            let mut options = fs::OpenOptions::new();
             options.write(true).create_new(true);
             #[cfg(unix)]
             std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
             std::io::Write::write_all(&mut options.open(&new)?, &serde_json::to_vec(account)?)?;
-            std::fs::rename(&new, &file)
+            fs::rename(&new, &file)
         })(),
     };
     if let Err(error) = done {
@@ -111,9 +115,7 @@ fn keep(account: Option<&Account>) {
 /// This account's workspace as it is kept here.
 pub fn open(account: &Account) -> anyhow::Result<Library> {
     let Some(folder) = folder() else { return Ok(Library::in_memory()?) };
-    let folder = folder.join("workspaces");
-    std::fs::create_dir_all(&folder)?;
-    Ok(Library::open(&folder.join(account.file_name()))?)
+    Ok(book::open_at(&folder.join("workspaces").join(account.file_name()))?.0)
 }
 
 pub fn start(account: Option<Account>, cx: &mut App) {

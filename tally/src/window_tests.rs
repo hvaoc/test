@@ -383,6 +383,23 @@ impl Run {
     }
 }
 
+/// Opening an invitation shows it; nobody has joined by that.
+#[gpui::test]
+fn a_link_from_an_email_goes_where_it_is_for(cx: &mut TestAppContext) {
+    use crate::links;
+
+    assert!(links::known("https://tally.example/?invite=abc") && links::known("https://tally.example/?x=1&reset=abc#top"));
+    assert!(!links::known("https://tally.example/") && !links::known("https://tally.example/?verify=") && !links::known("invite"));
+    let mut run = run(cx);
+    let link = "https://tally.example/?invite=abc";
+    run.cx.update(|window, cx| links::follow(link.into(), window, cx));
+    run.cx.update(|_, cx| {
+        assert_eq!((links::opened("invite", cx).as_str(), links::opened("reset", cx).as_str()), (link, ""));
+        links::done(cx);
+        assert_eq!(links::opened("invite", cx), "");
+    });
+}
+
 /// One in the window, and one at another device, through the real server.
 #[gpui::test]
 #[ignore = "needs Go and things3-clone"]

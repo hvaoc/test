@@ -246,3 +246,18 @@ fn a_folder_without_the_older_apps_to_dos_is_said() {
     assert_eq!(std::fs::read(folder.join("records.db")).unwrap(), b"not a database, by far");
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+/// How a browser keeps them: as the bytes of the file.
+#[test]
+fn an_image_is_everything() {
+    let mut library = Library::in_memory().unwrap();
+    let writes = library.store.writes();
+    let id = library.add_task(|t| t.title = "Kept".into()).unwrap();
+    library.set_note(&id, "with a note").unwrap();
+    assert!(library.store.writes() > writes);
+    let mut again = Library::from_image(&library.store.image().unwrap()).unwrap();
+    assert_eq!((again.task(&id).unwrap().title.as_str(), again.note(&id).unwrap().as_str()), ("Kept", "with a note"));
+    again.edit_task(&id, |t| t.title = "Changed".into()).unwrap();
+    assert_eq!(Library::from_image(&again.store.image().unwrap()).unwrap().task(&id).unwrap().title, "Changed");
+    assert!(Library::from_image(b"nothing of the kind").is_err());
+}

@@ -125,7 +125,7 @@ fn switch(title: &'static str, about: &'static str, get: fn(&Tally) -> bool, set
 
 fn general() -> SettingPage {
     let hours = NumberFieldOptions { min: 0., max: 12., step: 1. };
-    SettingPage::new("General").icon(Icon::new(FileIcon("sliders-horizontal"))).groups([
+    let page = SettingPage::new("General").icon(Icon::new(FileIcon("sliders-horizontal"))).groups([
         SettingGroup::new().title("Finished to-dos").items([
             switch("Show in projects", "Finished to-dos stay in their project, crossed out.", |s| s.show_completed, |s, on| s.show_completed = on),
             switch("Keep in place", "They stay where they were instead of moving below the open ones.", |s| s.keep_completed_in_place, |s, on| s.keep_completed_in_place = on),
@@ -158,18 +158,23 @@ fn general() -> SettingPage {
             .description("Where a day and a week begin. Anything earlier still shows."),
             switch("Weekends", "Saturday and Sunday in the week.", |s| s.show_weekends, |s, on| s.show_weekends = on),
         ]),
-        SettingGroup::new().title("The older app").items([SettingItem::new(
-            "Import its to-dos",
-            SettingField::render(|_, _, _| Button::new("import").outline().small().label("Import…").on_click(|_, window, cx| crate::import::ask(window, cx))),
-        )
-        .description("To-dos, projects, notes and views from the Tally that was on this device before.")]),
         SettingGroup::new().title("All to-dos").items([
             SettingItem::new("Example to-dos", SettingField::render(|_, _, _| Button::new("samples").outline().small().label("Add…").on_click(|_, window, cx| crate::import::ask_samples(window, cx))))
                 .description("Projects and to-dos to try things out on."),
             SettingItem::new("Delete everything", SettingField::render(|_, _, _| Button::new("wipe").outline().danger().small().label("Delete…").on_click(|_, window, cx| crate::import::ask_wipe(window, cx))))
                 .description("Every to-do, project, area, view and tag."),
         ]),
-    ])
+    ]);
+    // A page can't look into another app's folder.
+    #[cfg(not(target_family = "wasm"))]
+    let page = page.group(
+        SettingGroup::new().title("The older app").items([SettingItem::new(
+            "Import its to-dos",
+            SettingField::render(|_, _, _| Button::new("import").outline().small().label("Import…").on_click(|_, window, cx| crate::import::ask(window, cx))),
+        )
+        .description("To-dos, projects, notes and views from the Tally that was on this device before.")]),
+    );
+    page
 }
 
 fn zone_is_own(zone: &jiff::tz::TimeZone) -> bool {

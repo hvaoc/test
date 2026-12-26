@@ -7065,7 +7065,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "96a699020b511fe064f00451f05c8730f19da4d06a1c979e601737569e8ab468"
 dependencies = [
  "cc",
+ "js-sys",
  "rsqlite-vfs",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -7287,12 +7289,15 @@ dependencies = [
  "gpui-kit",
  "include_dir",
  "jiff 1.1.1",
+ "js-sys",
  "log",
  "qrcode",
  "serde",
  "serde_json",
  "tally-core",
  "unicode-segmentation",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -7311,6 +7316,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
+ "sqlite-wasm-rs",
  "ureq",
  "yrs",
 ]

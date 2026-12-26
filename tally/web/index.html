@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+    <title>Tally</title>
+    <style>
+      /* GPUI puts its canvas into <body> and fills it. */
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; }
+      #boot {
+        position: fixed; inset: 0; z-index: 10;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px;
+        background: #fff; color: #1c1c1e;
+        font: 15px/1.5 ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
+        transition: opacity 200ms ease;
+      }
+      #boot.done { opacity: 0; pointer-events: none; }
+      h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
+      #spinner { width: 28px; height: 28px; border-radius: 50%; border: 2.5px solid #8884; border-top-color: #3b6ff6; animation: spin 0.8s linear infinite; }
+      #boot.still #spinner { display: none; }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) { #spinner { animation-duration: 3s; } }
+      #note { max-width: 34ch; text-align: center; color: #6b6b70; font-variant-numeric: tabular-nums; }
+      button { font: inherit; padding: 6px 16px; border-radius: 8px; border: 0; background: #3b6ff6; color: #fff; cursor: pointer; }
+      button:focus-visible { outline: 2px solid #3b6ff6; outline-offset: 2px; }
+      @media (prefers-color-scheme: dark) {
+        html, body, #boot { background: #1c1c1e; }
+        #boot { color: #f2f2f4; }
+        #note { color: #a0a0a6; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="boot">
+      <h1>Tally</h1>
+      <div id="spinner"></div>
+      <div id="note" role="status">Loading…</div>
+      <button id="here" hidden>Use Tally here</button>
+    </div>
+    <script type="module">
+      // scripts/build-web.sh writes a new one with every build, so that a
+      // browser never runs an old module it kept.
+      const BUILD = "dev";
+      const [boot, note, here] = ["boot", "note", "here"].map((id) => document.getElementById(id));
+      const mb = (bytes) => (bytes / 1048576).toFixed(1);
+
+      function stop(message) {
+        boot.classList.add("still");
+        note.textContent = message;
+      }
+
+      // One tab at a time has the to-dos: each keeps a whole copy, and two
+      // would write over each other. The one asked to give them up keeps
+      // what it has first.
+      const tabs = new BroadcastChannel("tally");
+      let give;
+      const own = (options) => new Promise((yes, no) => {
+        navigator.locks.request("tally", options, (lock) => {
+          yes(!!lock);
+          return lock && new Promise((done) => { give = done; });
+        }).catch(no);
+      });
+      tabs.onmessage = async ({ data }) => {
+        if (data !== "give" || !give) return;
+        await globalThis.tallyKeep?.();
+        // Not only hidden: nothing more is to be written here.
+        sessionStorage.setItem("tally-given", "1");
+        give();
+        location.reload();
+      };
+
+      async function wait() {
+        stop("Tally is open in another tab.");
+        here.hidden = false;
+        await new Promise((then) => here.addEventListener("click", then, { once: true }));
+        here.hidden = true;
+        boot.classList.remove("still");
+        note.textContent = "Waiting for the other tab…";
+        const asked = own({});
+        tabs.postMessage("give");
+        // A tab that is asleep or gone wrong is not waited for.
+        await Promise.race([asked, new Promise((then) => setTimeout(then, 5000))]);
+        if (!give) await own({ steal: true });
+      }
+
+      try {
+        const given = sessionStorage.getItem("tally-given");
+        sessionStorage.removeItem("tally-given");
+        if (given || !(await own({ ifAvailable: true }))) await wait();
+
+        const answer = await fetch(`./pkg/tally_bg.wasm?v=${BUILD}`);
+        if (!answer.ok) throw new Error(`Tally could not be loaded (${answer.status}).`);
+        const total = Number(answer.headers.get("content-length")) || 0;
+        let came = 0;
+        const counted = answer.body.pipeThrough(new TransformStream({
+          transform(piece, out) {
+            came += piece.byteLength;
+            note.textContent = total ? `${mb(came)} of ${mb(total)} MB` : `${mb(came)} MB`;
+            out.enqueue(piece);
+          },
+          flush() { note.textContent = "Starting…"; },
+        }));
+        const app = await import(`./pkg/tally.js?v=${BUILD}`);
+        await app.default({ module_or_path: new Response(counted, { headers: { "content-type": "application/wasm" } }) });
+        const root = document.documentElement;
+        await new Promise((then) => {
+          const drawn = () => root.hasAttribute("data-tally-ready") && then();
+          new MutationObserver(drawn).observe(root, { attributes: true });
+          drawn();
+          setTimeout(then, 20000);
+        });
+        boot.classList.add("done");
+        setTimeout(() => boot.remove(), 300);
+        if ("serviceWorker" in navigator) {
+          // Some browsers allow none: then Tally needs a connection to start.
+          navigator.serviceWorker.register("./service-worker.js").then(async () => {
+            const { active } = await navigator.serviceWorker.ready;
+            active.postMessage(performance.getEntriesByType("resource").map((got) => got.name));
+          }).catch((error) => console.warn(error));
+        }
+      } catch (error) {
+        stop(String(error?.message ?? error));
+        throw error;
+      }
+    </script>
+  </body>
+</html>

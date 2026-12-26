@@ -77,6 +77,8 @@ impl WorkspacesView {
             of: String::new(),
             _subscription: subscription,
         };
+        let invited = crate::links::opened("invite", cx);
+        this.link.update(cx, |field, cx| field.set_value(invited, window, cx));
         this.look(window, cx);
         this
     }
@@ -93,7 +95,7 @@ impl WorkspacesView {
     }
 
     /// Do `work` as the account, then look again at what there is.
-    fn act<T: Send + 'static, F: Future<Output = Result<T, tally_core::sync::Trouble>> + Send + 'static>(&mut self, work: impl FnOnce(Account, tally_core::net::Http) -> F + Send + 'static, then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static, window: &mut Window, cx: &mut Context<Self>) {
+    fn act<T: Send + 'static, F: Future<Output = Result<T, tally_core::sync::Trouble>> + Send + 'static>(&mut self, work: impl FnOnce(Account, crate::team::Http) -> F + Send + 'static, then: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static, window: &mut Window, cx: &mut Context<Self>) {
         let Some(account) = self.account(cx) else { return };
         let wire = self.team.read(cx).wire.clone();
         let of = account.workspace.id.clone();
@@ -180,6 +182,7 @@ impl WorkspacesView {
     }
 
     fn arrive(&mut self, workspace: Workspace, window: &mut Window, cx: &mut Context<Self>) {
+        crate::links::done(cx);
         for field in [&self.new, &self.link] {
             field.update(cx, |field, cx| field.set_value("", window, cx));
         }

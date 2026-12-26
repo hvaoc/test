@@ -1,15 +1,19 @@
 //! Bringing the older app's to-dos in: a button in Settings. Nothing looks
 //! at the older app's folder before it is pressed.
 
+#[cfg(not(target_family = "wasm"))]
 use std::path::PathBuf;
 
+#[cfg(not(target_family = "wasm"))]
 use gpui_kit::component::WindowExt as _;
+#[cfg(not(target_family = "wasm"))]
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 
 use crate::book::change;
 use crate::{menus, team};
 
+#[cfg(not(target_family = "wasm"))]
 /// Where the older app keeps its to-dos. A private instance has one of its
 /// own beside its settings, and never sees the person's.
 fn folder() -> Option<PathBuf> {
@@ -17,6 +21,7 @@ fn folder() -> Option<PathBuf> {
     Some(private.or_else(dirs::config_dir)?.join("ThingsClone"))
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn ask(window: &mut Window, cx: &mut App) {
     let to = team::account(cx).map_or("They are added to what is here".to_string(), |account| format!("They are added to the workspace {}, where everyone in it sees them", account.workspace.name));
     let about = format!("{to}. The older app keeps its own copy, unchanged.");
@@ -26,6 +31,7 @@ pub fn ask(window: &mut Window, cx: &mut App) {
     }, window, cx);
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn bring(folder: PathBuf, window: &mut Window, cx: &mut App) {
     // A failure is said by whoever listens to the book.
     let Some(brought) = change(cx, |library| library.bring_old(&folder)) else { return };

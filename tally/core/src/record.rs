@@ -161,6 +161,23 @@ impl Store {
         Self::with(Connection::open_in_memory()?)
     }
 
+    /// From what [`image`](Self::image) gave, for where there are no files.
+    pub fn from_image(image: &[u8]) -> Result<Self> {
+        let mut db = Connection::open_in_memory()?;
+        db.deserialize_read_exact("main", image, image.len(), false)?;
+        Self::with(db)
+    }
+
+    /// The whole database as the bytes of its file.
+    pub fn image(&mut self) -> Result<Vec<u8>> {
+        Ok(self.db.serialize("main")?.to_vec())
+    }
+
+    /// Goes up with every row written.
+    pub fn writes(&self) -> u64 {
+        self.db.total_changes()
+    }
+
     fn with(db: Connection) -> Result<Self> {
         // NORMAL can lose the last write in a power cut, never the file.
         db.execute_batch("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA analysis_limit=400;")?;

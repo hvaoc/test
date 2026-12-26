@@ -46,6 +46,10 @@ impl Library {
         Self::with(Store::in_memory()?)
     }
 
+    pub fn from_image(image: &[u8]) -> Result<Self> {
+        Self::with(Store::from_image(image)?)
+    }
+
     fn with(store: Store) -> Result<Self> {
         let mut library = Library { store, state: Arc::default(), noted: HashSet::new() };
         library.reload()?;

@@ -18,7 +18,12 @@ mod spot;
 mod import;
 mod team;
 mod account;
+// Only a browser opens one so far.
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+mod links;
 mod workspaces;
+#[cfg(target_family = "wasm")]
+mod web;
 mod themes;
 #[cfg(test)]
 mod window_tests;
@@ -43,8 +48,11 @@ pub static APP: dotts_shell::AppInfo = dotts_shell::AppInfo {
 /// Everything before there is a window.
 pub fn boot(cx: &mut App) {
     dotts_shell::app::describe(&APP);
+    dotts_shell::app::keep_in_browser();
     dotts_shell::init(cx);
     register();
+    #[cfg(target_family = "wasm")]
+    web::add_fonts(cx);
     if let Err(error) = cx.text_system().add_fonts(dotts_shell::assets::fonts()) {
         log::warn!("tally: the fonts would not load: {error}");
     }
@@ -53,6 +61,7 @@ pub fn boot(cx: &mut App) {
     dotts_shell::workspace::bind_document_keys(cx);
     page::bind_keys(cx);
     view_menu(cx);
+    dotts_shell::app::keys_of_this_machine(cx);
     if dotts_shell::app::in_background() {
         // A window behind others is not drawn again, so what fades in for a
         // capture would stay unseen.
@@ -107,6 +116,7 @@ fn draw_at_size(cx: &mut App) {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn run() {
     gpui_kit::application().with_assets(dotts_shell::assets::Assets).run(|cx| {
         boot(cx);
@@ -139,7 +149,15 @@ fn open_window(cx: &mut App) {
             let workspace = workspace(window, cx);
             cx.new(|cx| Root::new(workspace, window, cx))
         });
-        window.await?.update(cx, |_, window, _| dotts_shell::window::present(window))?;
+        window.await?.update(cx, |_, window, _cx| {
+            dotts_shell::window::present(window);
+            #[cfg(target_family = "wasm")]
+            window.on_next_frame(|window, _| window.on_next_frame(|_, _| web::ready()));
+            #[cfg(target_family = "wasm")]
+            if let Some(link) = web::link() {
+                links::follow(link, window, _cx);
+            }
+        })?;
         anyhow::Ok(())
     })
     .detach();
