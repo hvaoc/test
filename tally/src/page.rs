@@ -24,6 +24,7 @@ use tally_core::model::{Status, Task, when};
 
 use crate::book::{self, change, library};
 use crate::details::{DETAILS, Details};
+use crate::drops::{self, Landing};
 use crate::groups::{Display, Grouping, Layout, Sorting};
 use crate::layouts::{self, Chosen, Shown};
 use crate::rows::{Row, Section, rows};
@@ -62,10 +63,32 @@ pub struct Page {
     shown: Shown,
     _heard: Option<Subscription>,
     list: ListState,
+    /// Where the pointer took hold, and where what it drags would land.
+    grab: Pixels,
+    landing: Option<Landing>,
     focus: FocusHandle,
     _clock: gpui_kit::Task<()>,
     _subscriptions: Vec<Subscription>,
 }
+
+/// A to-do dragged in its list.
+#[derive(Clone)]
+struct Held {
+    id: String,
+    title: String,
+    depth: usize,
+    of: EntityId,
+}
+
+impl Render for Held {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div().max_w(px(320.)).px_3().py_1p5().rounded(theme.radius).border_1().border_color(theme.border).bg(theme.popover).text_color(theme.popover_foreground).shadow_lg().truncate().child(self.title.clone())
+    }
+}
+
+/// How far in a part is drawn.
+const INDENT: Pixels = px(24.);
 
 impl EventEmitter<PanelRequest> for Page {}
 impl EventEmitter<Chosen> for Page {}
@@ -130,6 +153,8 @@ impl Page {
             shown: Shown::List,
             _heard: None,
             list: ListState::new(0, ListAlignment::Top, px(400.)),
+            grab: px(0.),
+            landing: None,
             focus: cx.focus_handle(),
             _clock: clock,
             _subscriptions: subscriptions,
@@ -398,7 +423,7 @@ impl Page {
                     .w_full()
                     .items_start()
                     .gap_2()
-                    .pl(px(24. * depth as f32))
+                    .pl(INDENT * depth as f32)
                     .child(div().w(px(20.)).flex_none().when_some(folded, |this, folded| {
                         this.child(Button::new(("parts", at)).ghost().xsmall().icon(Icon::new(FileIcon(if folded { "chevron-right" } else { "chevron-down" }))).tooltip("Sub-to-dos").on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
@@ -414,12 +439,51 @@ impl Page {
                             .flex_1()
                             .min_w_0()
                             .gap_0p5()
-                            .child(div().truncate().when(done, |this| this.line_through().text_color(muted)).child(title))
+                            .child(div().truncate().when(done, |this| this.line_through().text_color(muted)).child(title.clone()))
                             .when(!about.is_empty(), |this| this.child(h_flex().flex_wrap().gap_x_3().gap_y_1().text_xs().text_color(muted).children(about))),
                     )
                     .when_some(task.priority, |this, priority| this.child(div().pt(px(3.)).child(Icon::new(FileIcon("flag")).size(px(14.)).text_color(looks::priority(priority))))),
             );
-        div().px_4().child(div().id(("row", at)).child(item).context_menu(move |popup, window, cx| menus::task(popup, &menu, window, cx)))
+        let held = Held { id: task.id.clone(), title, depth, of: cx.entity_id() };
+        let row = div().id(("row", at)).debug_selector(|| format!("row-{}", task.id)).when(drops::by_hand(&self.spot), |this| this.on_drag(held, |held, _, _, cx| {
+            cx.stop_propagation();
+            cx.new(|_| held.clone())
+        }));
+        div().px_4().child(row.child(item).context_menu(move |popup, window, cx| menus::task(popup, &menu, window, cx)))
+    }
+
+    fn drag_over(&mut self, event: &DragMoveEvent<Held>, cx: &mut Context<Self>) {
+        let held = event.drag(cx).clone();
+        let at = event.event.position;
+        if held.of != cx.entity_id() {
+            return;
+        }
+        let landing = event.bounds.contains(&at).then(|| {
+            // Held near an edge, the list goes along.
+            const EDGE: Pixels = px(36.);
+            if at.y < event.bounds.top() + EDGE {
+                self.list.scroll_by(px(-14.));
+            } else if at.y > event.bounds.bottom() - EDGE {
+                self.list.scroll_by(px(14.));
+            }
+            let first = self.list.logical_scroll_top().item_ix;
+            let seen = (first..self.rows.len()).map_while(|row| Some((row, self.list.bounds_for_item(row)?)));
+            let gap = seen.take_while(|(_, bounds)| bounds.center().y <= at.y).last().map_or(first, |(row, _)| row + 1);
+            let wanted = held.depth as isize + ((at.x - self.grab) / INDENT).round() as isize;
+            drops::landing(&self.rows, &held.id, gap, wanted)
+        });
+        self.landing = landing.flatten();
+        cx.notify();
+    }
+
+    fn drop_held(&mut self, held: &Held, cx: &mut Context<Self>) {
+        let Some(landing) = self.landing.take().filter(|_| held.of == cx.entity_id()) else { return };
+        let section = landing.section.and_then(|at| if let Row::Section(section) = &self.rows[at] { Some(section.clone()) } else { None });
+        // What it is now a part of shows it.
+        self.opened.extend(landing.parent.clone());
+        let (spot, now) = (self.spot.clone(), self.now.clone());
+        change(cx, |l| drops::land(l, &spot, &held.id, &landing, section.as_ref(), &now));
+        self.refresh(cx);
     }
 
     fn act(&mut self, cx: &mut Context<Self>, act: impl FnOnce(&mut Self, String, &mut Context<Self>)) {
@@ -523,7 +587,17 @@ impl Render for Page {
         let column = |this: Div| this.w_full().when(centred, |this| this.max_w(px(COLUMN)).mx_auto());
         let rows = list(self.list.clone(), cx.processor(move |this, at, window, cx| {
             let row = this.row(at, window, cx);
-            div().w_full().when(centred, |this| this.max_w(px(COLUMN)).mx_auto()).child(row).into_any_element()
+            let landing = this.landing.as_ref().filter(|_| cx.has_active_drag());
+            let line = |depth: usize| div().absolute().left(px(44.) + INDENT * depth as f32).right_6().h(px(2.)).rounded_full().bg(cx.theme().primary);
+            let last = at + 1 == this.rows.len();
+            div()
+                .relative()
+                .w_full()
+                .when(centred, |this| this.max_w(px(COLUMN)).mx_auto())
+                .child(row)
+                .when_some(landing.filter(|l| l.before == at), |this, l| this.child(line(l.depth).top_0()))
+                .when_some(landing.filter(|l| last && l.before > at), |this, l| this.child(line(l.depth).bottom_0()))
+                .into_any_element()
         }));
         v_flex()
             .id("tally-page")
@@ -548,7 +622,11 @@ impl Render for Page {
             .when(self.takes_new() && laid.is_none(), |this| {
                 this.child(column(div()).child(div().px_6().pb_1().child(Input::new(&self.adding).appearance(false).prefix(Icon::new(FileIcon("plus")).size(px(16.)).text_color(cx.theme().muted_foreground)))))
             })
-            .child(div().flex_1().min_h_0().map(|this| {
+            .child(div().id("rows").flex_1().min_h_0()
+                .capture_any_mouse_down(cx.listener(|this, event: &MouseDownEvent, _, _| this.grab = event.position.x))
+                .on_drag_move::<Held>(cx.listener(|this, event, _, cx| this.drag_over(event, cx)))
+                .on_drop::<Held>(cx.listener(|this, held: &Held, _, cx| this.drop_held(held, cx)))
+                .map(|this| {
                 if let Some(laid) = laid {
                     this.pt_2().child(laid)
                 } else if self.rows.is_empty() {

@@ -244,6 +244,27 @@ fn a_card_is_dragged_down_its_column_and_into_another(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_row_is_dragged_up_into_a_section_and_under_another(cx: &mut TestAppContext) {
+    let mut run = run(cx);
+    let (_, [plan, build], ids) = run.laid_out(Display::default(), &[("a", None, None), ("b", None, None), ("c", None, None)]);
+    let order = |run: &mut Run| run.cx.update(|_, cx| tally_core::lists::in_project(library(cx).state(), library(cx).task(&ids[0]).unwrap().project_id.as_deref().unwrap()).iter().map(|t| t.title.clone()).collect::<String>());
+    let (a, c) = (run.at(format!("row-{}", ids[0])), run.at(format!("row-{}", ids[2])));
+    run.drag(c.center(), point(c.center().x, a.top() + px(3.)));
+    assert_eq!(order(&mut run), "cab");
+    // Below everything is the last section.
+    let b = run.at(format!("row-{}", ids[1]));
+    run.drag(b.center(), b.center() + point(px(0.), px(90.)));
+    assert_eq!((run.task(&ids[1]).heading_id, run.task(&ids[0]).heading_id), (Some(build), Some(plan)));
+    // A little to the right, it is a part of the one above; and back.
+    let a = run.at(format!("row-{}", ids[0]));
+    run.drag(a.center(), a.center() + point(px(26.), px(0.)));
+    assert_eq!(run.task(&ids[0]).parent_id.as_ref(), Some(&ids[2]));
+    let a = run.at(format!("row-{}", ids[0]));
+    run.drag(a.center(), a.center() - point(px(26.), px(0.)));
+    assert_eq!((run.task(&ids[0]).parent_id, order(&mut run).as_str()), (None, "cab"));
+}
+
+#[gpui::test]
 fn a_to_do_is_dragged_about_the_calendar(cx: &mut TestAppContext) {
     use dotts_views::calendar::Mode;
     let mut run = run(cx);
