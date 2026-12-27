@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tally's own keys over the kit's dotts-phone/android/AndroidManifest.xml.in,
+     which has everything else (the version is Cargo.toml's): the keyboard
+     stays down until something is typed in. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    android:versionCode="1">
+    <application>
+        <activity
+            android:name="app.dotts.DottsActivity"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
+    </application>
+</manifest>

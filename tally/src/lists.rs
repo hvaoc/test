@@ -23,6 +23,8 @@ use crate::spot::Spot;
 use crate::page::Held;
 use crate::{drops, looks, menus};
 
+pub mod home;
+
 pub const LISTS: Panel = Panel("lists");
 
 pub fn provide() {
@@ -35,9 +37,13 @@ struct Lists {
 
 impl Lists {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let subscriptions = vec![cx.observe(&book::book(cx), |_, _, cx| cx.notify()), cx.observe(&crate::team::team(cx), |_, _, cx| cx.notify()), cx.observe_global::<kept::SettingsGlobal>(|_, cx| cx.notify()), menus::say_failures(window, cx)];
-        Lists { _subscriptions: subscriptions }
+        Lists { _subscriptions: heard(window, cx) }
     }
+}
+
+/// Draw again whenever what the lists show may be other than it was.
+fn heard<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Vec<Subscription> {
+    vec![cx.observe(&book::book(cx), |_, _, cx| cx.notify()), cx.observe(&crate::team::team(cx), |_, _, cx| cx.notify()), cx.observe_global::<kept::SettingsGlobal>(|_, cx| cx.notify()), menus::say_failures(window, cx)]
 }
 
 /// A row that shows `spot`, in a tab of its own with ⌘ held.
@@ -49,12 +55,12 @@ fn row(spot: Spot, name: String, icon: Icon, front: Option<&Spot>) -> SidebarMen
         // Once the click is over: what is shown draws this panel again.
         window.defer(cx, move |window, cx| crate::show(&spot, own_tab, window, cx));
     })
-    .row(move |row, _, cx| {
+    .row(move |row, window, cx| {
         let locked = book::locked(cx);
         let over = cx.theme().primary.opacity(0.22);
         let (on, for_task, for_row) = (here.clone(), here.clone(), here.clone());
         let carried = Carried { spot: here.clone(), name: called.clone() };
-        row.debug_selector(|| here.path().to_string_lossy().into_owned())
+        row.when(crate::touch::is_touch(window, cx), |this| this.h(px(crate::touch::ROW))).debug_selector(|| here.path().to_string_lossy().into_owned())
             .when(!locked && takes(&here, &here), |this| this.on_drag(carried, |carried, _, _, cx| cx.new(|_| carried.clone())))
             .can_drop(move |held, _, _| match held.downcast_ref::<Carried>() {
                 Some(held) => held.spot != on && takes(&on, &held.spot),
@@ -136,6 +142,19 @@ fn file_project(id: &str, area: Option<String>, before: &str, cx: &mut App) {
         }
         l.reorder_projects(&order.iter().map(String::as_str).collect::<Vec<_>>())
     });
+}
+
+/// How many of each project's to-dos are done, and of how many.
+fn progress(state: &tally_core::model::State) -> HashMap<&str, (usize, usize)> {
+    let mut progress: HashMap<&str, (usize, usize)> = HashMap::new();
+    for task in state.tasks.iter().filter(|t| !t.is_trashed()) {
+        if let Some(project) = task.project_id.as_deref() {
+            let (done, all) = progress.entry(project).or_default();
+            *done += usize::from(!task.is_open());
+            *all += 1;
+        }
+    }
+    progress
 }
 
 fn icon(name: &'static str, colour: Hsla) -> Icon {
@@ -231,14 +250,7 @@ impl Render for Lists {
             row(Spot::List(list), list.title().into(), icon(name, colour), front).suffix(count(counts.get(&list).copied().unwrap_or(0)))
         }));
 
-        let mut progress: HashMap<&str, (usize, usize)> = HashMap::new();
-        for task in state.tasks.iter().filter(|t| !t.is_trashed()) {
-            if let Some(project) = task.project_id.as_deref() {
-                let (done, all) = progress.entry(project).or_default();
-                *done += usize::from(!task.is_open());
-                *all += 1;
-            }
-        }
+        let progress = progress(state);
         let folded = kept::with(|s: &Tally| s.folded_areas.clone());
         let inside = |area: Option<&str>| {
             // An area that is gone holds nothing.

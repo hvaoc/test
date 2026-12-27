@@ -20,7 +20,7 @@ use crate::page::Page;
 use crate::spot::Spot;
 
 /// The search reads one state for the whole process: one window at a time.
-static ALONE: Mutex<()> = Mutex::new(());
+pub static ALONE: Mutex<()> = Mutex::new(());
 
 struct Run {
     workspace: Entity<DocumentWorkspace>,

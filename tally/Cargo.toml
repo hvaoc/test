@@ -24,9 +24,9 @@ gpui-kit = "1.0"
 # themes. Every line that names the kit names the same tag.
 # To try a kit not tagged yet: `scripts/kit local <checkout> --app <this
 # folder>` there, then pass `--config kit.local.toml` to cargo here.
-dotts-shell = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r6-views" }
+dotts-shell = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r7-views" }
 # The board, the calendar and the timeline.
-dotts-views = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r6-views" }
+dotts-views = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r7-views" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -50,7 +50,7 @@ wasm-bindgen-futures = "0.4"
 
 # The phones: what starts GPUI there and speaks for the system.
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
-dotts-phone = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r6-views", features = ["shell"] }
+dotts-phone = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r7-views", features = ["shell"] }
 # A debug build would read the kit's icons from this computer's disk.
 rust-embed = { version = "8", features = ["debug-embed"] }
 
@@ -59,16 +59,16 @@ async-io = "2"
 gpui = { version = "=0.3.0", features = ["test-support"] }
 
 [patch.crates-io]
-gpui-kit = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r6-views" }
-gpui-base = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r6-views" }
-gpui-component = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r6-views" }
-gpui_platform_macos = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r6-views" }
-gpui_platform_windows = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r6-views" }
-gpui_platform_linux = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r6-views" }
-gpui_platform_ios = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r6-views" }
-gpui_platform_apple = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r6-views" }
-gpui-mobile = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r6-views" }
-gpui_renderer_wgpu = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r6-views" }
+gpui-kit = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r7-views" }
+gpui-base = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r7-views" }
+gpui-component = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r7-views" }
+gpui_platform_macos = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r7-views" }
+gpui_platform_windows = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r7-views" }
+gpui_platform_linux = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r7-views" }
+gpui_platform_ios = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r7-views" }
+gpui_platform_apple = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r7-views" }
+gpui-mobile = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r7-views" }
+gpui_renderer_wgpu = { git = "file:///Users/madd/Projects/shots/dotts-kit", tag = "kit-1.0.0-r7-views" }
 
 # A debug build keeps no debug info: macOS's runs to many gigabytes.
 [profile.dev]

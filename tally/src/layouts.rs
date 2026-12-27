@@ -45,8 +45,17 @@ pub fn set_display(spot: &Spot, display: Display, cx: &mut App) {
     dotts_shell::settings::update::<settings::Tally>(cx, |s| _ = s.displays.insert(path, display));
 }
 
+/// Take the filter of `spot` away.
+pub fn show_all(spot: &Spot, cx: &mut App) {
+    let now = dotts_shell::settings::with(|s: &settings::Tally| chosen(s, spot));
+    set_display(spot, Display { filter: groups::Filter::default(), ..now }, cx);
+}
+
 /// Asks the page to show a to-do's details.
 pub struct Chosen(pub String);
+
+/// A new to-do is wanted somewhere in it.
+pub struct Wanted(pub crate::add::Gives);
 
 pub enum Shown {
     List,
@@ -70,7 +79,7 @@ impl Shown {
     }
 
     /// The view for `layout`, answering for `spot` in `page`.
-    pub fn new<P: EventEmitter<Chosen>>(layout: Layout, spot: &Spot, window: &mut Window, cx: &mut Context<P>) -> (Self, Option<Subscription>) {
+    pub fn new<P: EventEmitter<Chosen> + EventEmitter<Wanted>>(layout: Layout, spot: &Spot, window: &mut Window, cx: &mut Context<P>) -> (Self, Option<Subscription>) {
         let now = settings::now();
         let today = date(&now.today).unwrap_or_default();
         let Display { mode, zoom, .. } = display(spot);
@@ -85,7 +94,7 @@ impl Shown {
                     BoardEvent::Moved { card, from, to, order } => moved(&spot, card, from, to, order, cx),
                     BoardEvent::Add(column) => {
                         let (spot, column) = (spot.clone(), column.to_string());
-                        ask(spot, move |task, display, now| groups::adopt(task, None, &column, display.grouping, now), window, cx);
+                        want(spot, move |task, display, now| groups::adopt(task, None, &column, display.grouping, now), window, cx);
                     }
                     BoardEvent::AddColumn => {
                         if let Spot::Project(id) = spot.clone() {
@@ -99,6 +108,7 @@ impl Shown {
                 let view = cx.new(|cx| CalendarView::new((today, now.minutes), cx).menu(|id, menu, window, cx| menus::task(menu, id, window, cx)).day_named(|day| settings::day_title(&day.to_string())));
                 let heard = cx.subscribe_in(&view, window, move |_, _, event: &CalendarEvent, window, cx| match event {
                     CalendarEvent::Open(id) => cx.emit(Chosen(id.to_string())),
+                    CalendarEvent::Tick(id) => _ = change(cx, |l| l.toggle_task(id)),
                     CalendarEvent::Moved { id, day, start } => {
                         change(cx, |l| {
                             l.edit_task(id, |t| {
@@ -110,7 +120,7 @@ impl Shown {
                     CalendarEvent::Stretched { id, length } => _ = change(cx, |l| l.edit_task(id, |t| t.duration_minutes = Some(*length))),
                     CalendarEvent::Add { day, start } => {
                         let (day, start) = (day.to_string(), *start);
-                        ask(spot.clone(), move |task, _, _| (task.when, task.start_minutes) = (Some(day.clone()), start), window, cx);
+                        want(spot.clone(), move |task, _, _| (task.when, task.start_minutes) = (Some(day.clone()), start), window, cx);
                     }
                     CalendarEvent::Turned { mode, .. } => {
                         let was = display(&spot);
@@ -135,6 +145,17 @@ impl Shown {
                 view.update(cx, |view, cx| view.set_zoom(zoom, cx));
                 (Shown::Timeline(view), Some(heard))
             }
+        }
+    }
+
+    /// Lay it out for a phone, clear of what floats over its end, or not.
+    pub fn set_narrow(&self, narrow: bool, cx: &mut App) {
+        let foot = narrow.then_some(px(crate::touch::FOOT));
+        match self {
+            Shown::List => {}
+            Shown::Board(view) => view.update(cx, |view, cx| view.set_narrow(foot, cx)),
+            Shown::Calendar(view) => view.update(cx, |view, cx| view.set_narrow(foot, cx)),
+            Shown::Timeline(view) => view.update(cx, |view, cx| view.set_narrow(foot, cx)),
         }
     }
 
@@ -280,6 +301,16 @@ fn moved(spot: &Spot, card: &str, from: &str, to: &str, order: &[SharedString], 
     if display.sorting == Sorting::Manual {
         let ids: Vec<&str> = order.iter().map(|id| id.as_ref()).collect();
         change(cx, |l| l.reorder_tasks(&ids));
+    }
+}
+
+/// A new to-do of `spot`, with what `set` gives it: typed on the phone's
+/// card, or named in a dialog.
+fn want<P: EventEmitter<Wanted>>(spot: Spot, set: impl Fn(&mut Task, Display, &Now) + 'static, window: &mut Window, cx: &mut Context<P>) {
+    if crate::touch::is_touch(window, cx) {
+        cx.emit(Wanted(std::rc::Rc::new(move |task| set(task, display(&spot), &settings::now()))));
+    } else {
+        ask(spot, set, window, cx);
     }
 }
 

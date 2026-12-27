@@ -24,6 +24,7 @@ pub mod rank;
 pub mod record;
 pub mod sample;
 pub mod sync;
+pub mod words;
 
 pub use library::Library;
 pub use model::*;

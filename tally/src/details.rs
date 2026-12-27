@@ -1,6 +1,8 @@
 //! The to-do in hand, down the window's right: its words, its checklist,
 //! and when, where and how much it matters.
 
+pub mod card;
+
 use std::time::Duration;
 
 use dotts_shell::Panel;
@@ -51,6 +53,8 @@ pub struct Details {
     /// Typed and not kept yet.
     typed: (bool, bool),
     saving: Option<gpui_kit::Task<()>>,
+    /// Asked for in the card a phone shows, though there are none yet.
+    adding: Option<card::Adding>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -80,7 +84,7 @@ fn clock(task: &Task) -> String {
 }
 
 /// A time is of a day: of today, when there was none.
-fn set_time(task: &mut Task, minutes: Option<u32>) {
+pub fn set_time(task: &mut Task, minutes: Option<u32>) {
     if minutes.is_some() && task.when.as_deref().is_none_or(|when| when == tally_core::model::when::SOMEDAY) {
         task.when = Some(tally_core::model::when::TODAY.into());
     }
@@ -99,7 +103,7 @@ impl Details {
         let task = library(cx).task(&id).cloned().unwrap_or_default();
         let words = library(cx).note(&id).unwrap_or_default();
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("New To-Do").default_value(task.title.clone()));
-        let note = cx.new(|cx| TextareaState::new(window, cx).auto_grow(3, 24).placeholder("Notes").default_value(words));
+        let note = cx.new(|cx| TextareaState::new(window, cx).auto_grow(if crate::touch::in_place(window, cx) { 1 } else { 3 }, 24).placeholder("Notes").default_value(words));
         let field = |words: &'static str, window: &mut Window, cx: &mut Context<Self>| cx.new(|cx| InputState::new(window, cx).placeholder(words));
         let (check, part, tag) = (field("Add an item", window, cx), field("Add a sub-to-do", window, cx), field("New tag", window, cx));
         let (time, place) = (field("Add a time", window, cx), field("Add a place", window, cx));
@@ -176,7 +180,7 @@ impl Details {
         ];
         team::team(cx).update(cx, |team, cx| team.look_at(&id, cx));
         let base = library(cx).note_base(&id).unwrap_or_default();
-        Details { id, title, note, check, part, tag, time, place, places: Vec::new(), looking: None, when, deadline, picking: None, base, caret: None, typed: (false, false), saving: None, _subscriptions: subscriptions }
+        Details { id, title, note, check, part, tag, time, place, places: Vec::new(), looking: None, when, deadline, picking: None, base, caret: None, typed: (false, false), saving: None, adding: None, _subscriptions: subscriptions }
     }
 
     /// As if typed, for the tests.
@@ -192,7 +196,7 @@ impl Details {
         self.note.read(cx).value().to_string()
     }
 
-    #[cfg(test)]
+    /// What was typed, written now.
     pub fn keep(&mut self, cx: &mut Context<Self>) {
         self.save(cx);
     }
@@ -462,6 +466,9 @@ impl Details {
 impl Render for Details {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(task) = library(cx).task(&self.id).cloned() else { return div().into_any_element() };
+        if crate::touch::in_place(window, cx) {
+            return self.card(&task, cx);
+        }
         let (now, locked) = (settings::now(), book::locked(cx));
         let id = task.id.clone();
         let (when, deadline) = (self.day(Picking::When, &task, &now, cx).into_any_element(), self.day(Picking::Deadline, &task, &now, cx).into_any_element());

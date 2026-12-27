@@ -25,9 +25,18 @@ mod workspaces;
 #[cfg(target_family = "wasm")]
 mod web;
 mod themes;
+mod add;
+mod find;
+mod sheets;
+mod touch;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+mod phone;
+#[cfg(test)]
+mod phone_tests;
 #[cfg(test)]
 mod window_tests;
 
+use dotts_shell::compact::{self, AdaptiveWorkspace};
 use dotts_shell::workspace::DocumentWorkspace;
 use dotts_shell::workspace::prelude::*;
 use dotts_shell::{DocumentType, PanelKind, Side, registry};
@@ -127,6 +136,13 @@ pub fn run() {
     });
 }
 
+/// Whether a narrow window is a phone's: in a browser it may be one, and on
+/// a computer `TALLY_PHONE=1` tries it out.
+fn narrows() -> bool {
+    cfg!(target_family = "wasm") || dotts_shell::app::has("PHONE")
+}
+
+#[cfg_attr(any(target_os = "ios", target_os = "android"), allow(dead_code))]
 fn open_window(cx: &mut App) {
     let mut bounds = dotts_shell::window::bounds(dotts_shell::window::DEFAULT_SIZE, cx);
     let (opens, was) = dotts_shell::settings::with(|s: &settings::Tally| (s.window, s.window_was));
@@ -141,13 +157,21 @@ fn open_window(cx: &mut App) {
     }
     cx.spawn(async move |cx| {
         let mut options = dotts_shell::window::options(bounds);
+        if narrows() {
+            options.window_min_size = None;
+        }
         if opens == settings::Opens::Full {
             options.window_bounds = Some(WindowBounds::Maximized(bounds));
         }
         let window = cx.open_window(options, |window, cx| {
             draw_at_size(cx);
-            let workspace = workspace(window, cx);
-            cx.new(|cx| Root::new(workspace, window, cx))
+            let root: AnyView = if narrows() {
+                let (workspace, layout) = (workspace(window, cx), touch::layout());
+                cx.new(|cx| AdaptiveWorkspace::over(workspace, layout, window, cx)).into()
+            } else {
+                workspace(window, cx).into()
+            };
+            cx.new(|cx| Root::new(root, window, cx))
         });
         window.await?.update(cx, |_, window, _cx| {
             dotts_shell::window::present(window);
@@ -178,6 +202,9 @@ fn workspace(window: &mut Window, cx: &mut App) -> Entity<DocumentWorkspace> {
     // moved in: the shell leaves them with the tab that was there, or
     // takes them itself.
     cx.observe_global::<dotts_shell::settings::SettingsGlobal>(draw_at_size).detach();
+    if touch::is_touch(window, cx) {
+        workspace.update(cx, |workspace, _| workspace.shell_mut().left_over_under = touch::UPRIGHT);
+    }
     workspace.update(cx, |_, cx| {
         let mut keeping: Option<gpui_kit::Task<()>> = None;
         cx.observe_window_bounds(window, move |_, window, cx| {
@@ -204,7 +231,9 @@ fn workspace(window: &mut Window, cx: &mut App) -> Entity<DocumentWorkspace> {
         search::in_front(&page.read(cx).spot);
         let came = last.replace(page.entity_id()) != Some(page.entity_id());
         let focus = page.focus_handle(cx);
-        if (came || shell_focus.is_focused(window)) && !focus.contains_focused(window, cx) {
+        // On a phone what is on show has the keys: a sheet, a new to-do.
+        let keys = !dotts_shell::compact::is_compact(window, cx);
+        if keys && (came || shell_focus.is_focused(window)) && !focus.contains_focused(window, cx) {
             window.focus(&focus, cx);
         }
     })
@@ -212,7 +241,8 @@ fn workspace(window: &mut Window, cx: &mut App) -> Entity<DocumentWorkspace> {
     workspace.update(cx, |_, cx| {
         // After the shell has opened its tabs again.
         cx.defer_in(window, move |workspace, window, cx| {
-            if workspace.front_is_blank(cx) {
+            // A phone starts on Home.
+            if workspace.front_is_blank(cx) && !compact::is_compact(window, cx) {
                 workspace.open(spot::Spot::List(tally_core::lists::SmartList::Today).path(), window, cx);
             }
             // The blank tab a window starts on asks for Files, which Tally
@@ -240,6 +270,9 @@ impl Global for Front {}
 fn show(spot: &spot::Spot, own_tab: bool, window: &mut Window, cx: &mut App) {
     let Some(workspace) = cx.try_global::<Front>().and_then(|front| front.0.upgrade()) else { return };
     let path = spot.path();
+    if compact::is_compact(window, cx) {
+        return compact::open(path, window, cx);
+    }
     workspace.update(cx, |workspace, cx| if own_tab { workspace.open_in_tab(path, window, cx) } else { workspace.open_path(path, window, cx) });
 }
 
@@ -247,4 +280,16 @@ fn show(spot: &spot::Spot, own_tab: bool, window: &mut Window, cx: &mut App) {
 fn front(cx: &App) -> Option<spot::Spot> {
     let workspace = cx.try_global::<Front>()?.0.upgrade()?;
     spot::Spot::from_path(&workspace.read(cx).front_path(cx)?)
+}
+
+/// Show `spot` with one of its to-dos in hand.
+fn show_task(spot: &spot::Spot, task: Option<&str>, window: &mut Window, cx: &mut App) {
+    show(spot, false, window, cx);
+    let Some(task) = task.map(String::from) else { return };
+    // Once it is the page in front.
+    window.defer(cx, move |window, cx| {
+        let Some(workspace) = cx.try_global::<Front>().and_then(|front| front.0.upgrade()) else { return };
+        let content = workspace.update(cx, |workspace, cx| workspace.front_content(cx).1);
+        content.reveal(Some(&task), None, window, cx);
+    });
 }

@@ -1,5 +1,7 @@
 //! One tab: a list, a project, an area or a saved view, with its to-dos.
 
+mod touch;
+
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -11,7 +13,7 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::empty::{Empty, EmptyDescription, EmptyHeader, EmptyTitle};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::list::ListItem;
-use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::progress::ProgressCircle;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::tag::Tag;
@@ -26,7 +28,7 @@ use crate::book::{self, change, library};
 use crate::details::{DETAILS, Details};
 use crate::drops::{self, Landing};
 use crate::groups::{ByDate, ByPriority, Display, Filter, Grouping, Layout, Sorting};
-use crate::layouts::{self, Chosen, Shown};
+use crate::layouts::{self, Chosen, Shown, Wanted};
 use crate::rows::{Row, Section, rows};
 use crate::spot::Spot;
 use crate::{looks, menus, settings};
@@ -68,6 +70,7 @@ pub struct Page {
     /// Where the pointer took hold, and where what it drags would land.
     grab: Pixels,
     landing: Option<Landing>,
+    touch: touch::Touch,
     focus: FocusHandle,
     _clock: gpui_kit::Task<()>,
     _subscriptions: Vec<Subscription>,
@@ -99,6 +102,7 @@ const INDENT: Pixels = px(24.);
 
 impl EventEmitter<PanelRequest> for Page {}
 impl EventEmitter<Chosen> for Page {}
+impl EventEmitter<Wanted> for Page {}
 
 /// What a new to-do in `spot` starts with, so that it stays there.
 pub fn file(spot: &Spot, task: &mut Task, now: &Now, cx: &App) {
@@ -131,6 +135,7 @@ impl Page {
             cx.observe(&crate::team::team(cx), |_: &mut Self, _, cx| cx.notify()),
             cx.observe_global_in::<kept::SettingsGlobal>(window, |this: &mut Self, window, cx| this.lay_out(window, cx)),
             cx.subscribe_in(&cx.entity(), window, |this: &mut Self, _, chosen: &Chosen, window, cx| this.select(&chosen.0, window, cx)),
+            cx.subscribe_in(&cx.entity(), window, |this: &mut Self, _, wanted: &Wanted, window, cx| this.touch_wanted(wanted, window, cx)),
             cx.subscribe_in(&adding, window, |this: &mut Self, field, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
                     this.add(field, window, cx);
@@ -168,6 +173,7 @@ impl Page {
             list: ListState::new(0, ListAlignment::Top, px(400.)),
             grab: px(0.),
             landing: None,
+            touch: touch::Touch::new(window, cx),
             focus: cx.focus_handle(),
             _clock: clock,
             _subscriptions: subscriptions,
@@ -225,7 +231,8 @@ impl Page {
             _ => None,
         };
         self.chosen = details;
-        if let Some(asks) = asks {
+        // A phone opens it in its place.
+        if let Some(asks) = asks.filter(|_| !self.touch.card) {
             cx.emit(asks);
         }
         cx.notify();
@@ -235,6 +242,7 @@ impl Page {
         if self.chosen_id(cx).as_deref() != Some(id) {
             let details = cx.new(|cx| Details::new(id.into(), window, cx));
             self.choose(Some(details), cx);
+            self.touch_chosen(id, window, cx);
         }
     }
 
@@ -316,10 +324,10 @@ impl Page {
         cx.notify();
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Its name, its sign and its colour.
+    fn named(&self, cx: &App) -> (String, &'static str, Hsla) {
         let library = library(cx);
-        let muted = cx.theme().muted_foreground;
-        let (name, icon, colour) = match &self.spot {
+        match &self.spot {
             Spot::List(list) => {
                 let (icon, colour) = looks::list(*list);
                 (list.title().to_string(), icon, colour)
@@ -327,18 +335,30 @@ impl Page {
             Spot::Project(id) => library.project(id).map(|p| (if p.emoji.is_empty() { p.name.clone() } else { format!("{} {}", p.emoji, p.name) }, "hash", looks::colour(&p.color, cx))).unwrap_or_default(),
             Spot::Area(id) => library.area(id).map(|a| (if a.emoji.is_empty() { a.name.clone() } else { format!("{} {}", a.emoji, a.name) }, "box", looks::colour(&a.color, cx))).unwrap_or_default(),
             Spot::View(id) => library.view(id).map(|v| (v.name.clone(), looks::view(&v.icon), looks::colour(&v.color, cx))).unwrap_or_default(),
-        };
-        let about = match &self.spot {
+        }
+    }
+
+    /// What is said under its name.
+    fn about(&self, cx: &App) -> String {
+        let library = library(cx);
+        match &self.spot {
             Spot::List(SmartList::Today) => settings::day_title(&self.now.today),
             Spot::Project(id) => library.project(id).map(|p| p.notes.clone()).unwrap_or_default(),
             Spot::View(id) => library.view(id).map(|v| v.query.describe()).unwrap_or_default(),
             _ => String::new(),
-        };
+        }
+    }
+
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let library = library(cx);
+        let muted = cx.theme().muted_foreground;
+        let ((name, icon, colour), about) = (self.named(cx), self.about(cx));
         let counted = matches!(self.spot, Spot::Project(_)).then(|| {
             let Spot::Project(id) = &self.spot else { return (0, 0) };
             let tasks = tally_core::lists::in_project(library.state(), id);
             (tasks.iter().filter(|t| !t.is_open()).count(), tasks.len())
         });
+        let touch = self.touch.on;
         let has_trash = self.spot == Spot::List(SmartList::Trash) && !self.rows.is_empty();
         v_flex()
             .px_6()
@@ -354,14 +374,15 @@ impl Page {
                         this.child(div().text_sm().text_color(muted).child(format!("{done}/{all}"))).child(ProgressCircle::new("done").small().color(colour).value(done as f32 * 100. / all as f32))
                     })
                     .when(has_trash, |this| {
-                        this.child(Button::new("empty-trash").outline().small().label("Empty Trash").on_click(|_, window, cx| {
-                            menus::confirm("Empty the Trash?", "Every to-do in it is deleted for good. This can’t be undone.", "Empty Trash", |_, cx| _ = change(cx, |l| l.empty_trash()), window, cx);
-                        }))
+                        this.child(Button::new("empty-trash").outline().small().label("Empty Trash").on_click(|_, window, cx| empty_trash(window, cx)))
                     })
-                    .when(!matches!(self.spot, Spot::List(SmartList::Logbook | SmartList::Trash)), |this| this.child(display_menu(self.spot.clone(), cx)))
-                    .when_some(if let Spot::Project(id) = &self.spot { Some(id.clone()) } else { None }, |this, id| this.child(project_menu(id)))
+                    .when(touch && !book::locked(cx) && self.shown.view().is_none() && !self.rows.is_empty(), |this| {
+                        this.child(Button::new("select").ghost().h(px(crate::touch::ROW)).label("Select").on_click(cx.listener(|this, _, _, cx| this.pick(Some(HashSet::new()), cx))))
+                    })
+                    .when(!matches!(self.spot, Spot::List(SmartList::Logbook | SmartList::Trash)), |this| this.child(display_menu(self.spot.clone(), self.touch.on, cx)))
+                    .when_some(if let Spot::Project(id) = &self.spot { Some(id.clone()) } else { None }, |this, id| this.child(project_menu(id, touch)))
                     .when_some(if let Spot::View(id) = &self.spot { Some(id.clone()) } else { None }, |this, id| {
-                        this.child(Button::new("view-menu").ghost().small().icon(Icon::new(FileIcon("ellipsis"))).tooltip("View").dropdown_menu(move |menu, _, _| menus::view(menu, &id)))
+                        this.child(Button::new("view-menu").ghost().map(|this| if touch { this.size(px(crate::touch::ROW)) } else { this.small() }).icon(Icon::new(FileIcon("ellipsis"))).tooltip("View").dropdown_menu(move |menu, _, _| menus::view(menu, &id)))
                     }),
             )
             .when(!about.is_empty(), |this| this.child(div().pl(px(36.)).text_sm().text_color(muted).child(about)))
@@ -369,8 +390,10 @@ impl Page {
 
     fn row(&mut self, at: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match self.rows.get(at).cloned() {
+            Some(Row::Section(section)) if self.touch.on => self.touch_section(at, section, cx).into_any_element(),
             Some(Row::Section(section)) => self.section(at, section, cx).into_any_element(),
             Some(Row::Task { id, depth, folded }) => match library(cx).task(&id).cloned() {
+                Some(task) if self.touch.on => self.touch_task(at, task, depth, folded, cx),
                 Some(task) => self.task(at, task, depth, folded, cx).into_any_element(),
                 None => div().into_any_element(),
             },
@@ -432,36 +455,25 @@ impl Page {
             .when_some(section.heading, |this, id| {
                 let (title, note) = (section.title, section.note);
                 this.child(Button::new(("section-menu", at)).ghost().xsmall().icon(Icon::new(FileIcon("ellipsis"))).tooltip("Section").dropdown_menu(move |menu, _, _| {
-                    let (rename, delete, name) = (id.clone(), id.clone(), title.clone());
-                    let (describe, about, up, down) = (id.clone(), note.clone(), id.clone(), id.clone());
-                    menu.item(menus::item("Rename", "pencil", move |window, cx| {
-                        let id = rename.clone();
-                        menus::ask_name("Rename Section", &name, move |name, _, cx| _ = change(cx, |l| l.edit_heading(&id, |h| h.title = name)), window, cx);
-                    }))
-                    .item(menus::item(if note.is_empty() { "Add Description" } else { "Edit Description" }, "text-align-start", move |window, cx| {
-                        let id = describe.clone();
-                        menus::ask_words("Description", "What this section is for", &about, true, move |words, _, cx| _ = change(cx, |l| l.edit_heading(&id, |h| h.description = words)), window, cx);
-                    }))
-                    .item(menus::item("Move Up", "arrow-up", move |_, cx| move_section(&up, -1, cx)))
-                    .item(menus::item("Move Down", "arrow-down", move |_, cx| move_section(&down, 1, cx)))
-                    .separator()
-                    .item(menus::item("Delete Section", "trash", move |window, cx| {
-                        let id = delete.clone();
-                        menus::confirm("Delete this section?", "Its to-dos stay in the project. This can’t be undone.", "Delete Section", move |_, cx| _ = change(cx, |l| l.delete_heading(&id)), window, cx);
-                    }))
+                    section_menu(menu, &id, &title, &note)
                 }))
             })
     }
 
-    fn task(&self, at: usize, task: Task, depth: usize, folded: Option<bool>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = cx.theme().clone();
+    /// The colour of a to-do's box: its priority's, or its project's.
+    fn tint(&self, task: &Task, cx: &App) -> Option<Hsla> {
+        let project = task.project_id.as_deref().and_then(|id| library(cx).project(id));
+        task.priority.map(looks::priority).or_else(|| project.map(|p| looks::colour(&p.color, cx)))
+    }
+
+    /// What a row says under a to-do's title; `parts` when it has some.
+    fn said(&self, task: &Task, parts: bool, cx: &App) -> Vec<AnyElement> {
         let library = library(cx);
         let done = !task.is_open();
         let project = task.project_id.as_deref().and_then(|id| library.project(id));
         let area = task.area_id.as_deref().filter(|_| project.is_none()).and_then(|id| library.area(id));
         let in_project = matches!(self.spot, Spot::Project(_));
-        let tint = task.priority.map(looks::priority).or_else(|| project.map(|p| looks::colour(&p.color, cx)));
-        let muted = theme.muted_foreground;
+        let muted = cx.theme().muted_foreground;
         let small = |icon: &'static str, words: String, colour: Hsla| h_flex().gap_1().child(Icon::new(FileIcon(icon)).size(px(12.)).text_color(colour)).when(!words.is_empty(), |this| this.child(words));
         let mut about: Vec<AnyElement> = Vec::new();
         if !in_project && let Some(project) = project {
@@ -488,9 +500,9 @@ impl Page {
         if !task.checklist.is_empty() {
             about.push(small("list-checks", format!("{}/{}", task.checklist.iter().filter(|c| c.done).count(), task.checklist.len()), muted).into_any_element());
         }
-        if folded.is_some() {
-            let parts = tally_core::lists::parts(library.state(), &task.id);
-            about.push(small("list-tree", format!("{}/{}", parts.iter().filter(|t| !t.is_open()).count(), parts.len()), muted).into_any_element());
+        if parts {
+            let all = tally_core::lists::parts(library.state(), &task.id);
+            about.push(small("list-tree", format!("{}/{}", all.iter().filter(|t| !t.is_open()).count(), all.len()), muted).into_any_element());
         }
         if let Some(day) = task.deadline.as_deref() {
             let late = !done && (self.now.is_past(day) || self.now.is_today(day));
@@ -502,6 +514,15 @@ impl Page {
             about.push(h_flex().gap_1().px_1p5().rounded_full().border_1().border_color(colour).child(div().size(px(6.)).rounded_full().bg(colour)).child(format!("added by {user}")).into_any_element());
         }
         about.extend(task.tags.iter().map(|tag| Tag::secondary().small().child(tag.clone()).into_any_element()));
+        about
+    }
+
+    fn task(&self, at: usize, task: Task, depth: usize, folded: Option<bool>, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme().clone();
+        let done = !task.is_open();
+        let muted = theme.muted_foreground;
+        let tint = self.tint(&task, cx);
+        let about = self.said(&task, folded.is_some(), cx);
 
         let chosen = self.chosen_id(cx).as_ref() == Some(&task.id);
         let title = if task.title.is_empty() { "New To-Do".to_string() } else { task.title.clone() };
@@ -564,9 +585,7 @@ impl Page {
             } else if at.y > event.bounds.bottom() - EDGE {
                 self.list.scroll_by(px(14.));
             }
-            let first = self.list.logical_scroll_top().item_ix;
-            let seen = (first..self.rows.len()).map_while(|row| Some((row, self.list.bounds_for_item(row)?)));
-            let gap = seen.take_while(|(_, bounds)| bounds.center().y <= at.y).last().map_or(first, |(row, _)| row + 1);
+            let gap = self.gap_at(at.y);
             let wanted = held.depth as isize + ((at.x - self.grab) / INDENT).round() as isize;
             drops::landing(&self.rows, &held.id, gap, wanted)
         });
@@ -601,7 +620,7 @@ fn icon_of(layout: Layout) -> &'static str {
 }
 
 /// How the list is laid out, and for a board how it is grouped and sorted.
-fn display_menu(spot: Spot, cx: &App) -> impl IntoElement + use<> {
+fn display_menu(spot: Spot, touch: bool, cx: &App) -> impl IntoElement + use<> {
     let (now, lays_out) = (layouts::display(&spot), layouts::lays_out(&spot));
     // As chosen: a list that has no sections of a project's has its own.
     let grouped = kept::with(|s: &settings::Tally| layouts::chosen(s, &spot).grouping);
@@ -609,7 +628,7 @@ fn display_menu(spot: Spot, cx: &App) -> impl IntoElement + use<> {
     let name = if lays_out { now.layout.label() } else { "Display" };
     let tags = library(cx).state().tags.clone();
     let label = if filtered { format!("{name} · Filtered") } else { name.to_string() };
-    Button::new("display").ghost().small().icon(Icon::new(FileIcon(if filtered { "list-filter" } else { icon_of(now.layout) }))).label(label).tooltip("How it is shown").dropdown_menu(move |mut menu, window, cx| {
+    Button::new("display").ghost().map(|this| if touch { this.h(px(crate::touch::ROW)) } else { this.small() }).icon(Icon::new(FileIcon(if filtered { "list-filter" } else { icon_of(now.layout) }))).label(label).tooltip("How it is shown").dropdown_menu(move |mut menu, window, cx| {
         fn choice(spot: &Spot, label: impl Into<SharedString>, on: bool, display: Display) -> PopupMenuItem {
             let spot = spot.clone();
             PopupMenuItem::new(label).checked(on).on_click(move |_, _, cx| layouts::set_display(&spot, display.clone(), cx))
@@ -668,8 +687,8 @@ fn display_menu(spot: Spot, cx: &App) -> impl IntoElement + use<> {
     })
 }
 
-fn project_menu(id: String) -> impl IntoElement {
-    Button::new("project-menu").ghost().small().icon(Icon::new(FileIcon("ellipsis"))).tooltip("Project").dropdown_menu(move |menu, window, cx| {
+fn project_menu(id: String, touch: bool) -> impl IntoElement {
+    Button::new("project-menu").ghost().map(|this| if touch { this.size(px(crate::touch::ROW)) } else { this.small() }).icon(Icon::new(FileIcon("ellipsis"))).tooltip("Project").dropdown_menu(move |menu, window, cx| {
         let (section, rename, delete, paint) = (id.clone(), id.clone(), id.clone(), id.clone());
         let (sign, describe) = (id.clone(), id.clone());
         menu.item(menus::item("New Section", "plus", move |window, cx| {
@@ -689,14 +708,10 @@ fn project_menu(id: String) -> impl IntoElement {
             }))
         })
         .item(menus::item("Emoji…", "smile", move |window, cx| {
-            let id = sign.clone();
-            let now = library(cx).project(&id).map(|p| p.emoji.clone()).unwrap_or_default();
-            menus::ask_words("Project Emoji", "One emoji, or nothing", &now, true, move |sign, _, cx| _ = change(cx, |l| l.edit_project(&id, |p| p.emoji = menus::one_sign(&sign))), window, cx);
+            emoji_project(sign.clone(), window, cx);
         }))
         .item(menus::item("Description…", "text-align-start", move |window, cx| {
-            let id = describe.clone();
-            let now = library(cx).project(&id).map(|p| p.notes.clone()).unwrap_or_default();
-            menus::ask_words("Description", "What this project is for", &now, true, move |words, _, cx| _ = change(cx, |l| l.edit_project(&id, |p| p.notes = words)), window, cx);
+            describe_project(describe.clone(), window, cx);
         }))
         .item(menus::item("Rename", "pencil", move |window, cx| crate::lists::rename_project(&rename, window, cx)))
         .separator()
@@ -705,6 +720,22 @@ fn project_menu(id: String) -> impl IntoElement {
 }
 
 impl Content for Page {
+    fn compact(&mut self, room: &dotts_shell::compact::Room, window: &mut Window, cx: &mut Context<Self>) -> dotts_shell::compact::Page {
+        self.touch_page(room, window, cx)
+    }
+
+    fn compact_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.touch_back(window, cx)
+    }
+
+    /// The words of the to-do in hand are written: it is left, or the app is.
+    fn compact_left(&mut self, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(details) = &self.chosen {
+            details.update(cx, |details, cx| details.keep(cx));
+        }
+        true
+    }
+
     fn offers(&self, _: &App) -> Vec<Offer> {
         self.chosen.iter().map(|_| Offer::new(DETAILS, "Details", 330.)).collect()
     }
@@ -717,6 +748,8 @@ impl Content for Page {
 
     /// `needle` is a to-do's id: what Tally's search gives for each.
     fn reveal(&mut self, needle: Option<&str>, _: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(debug_assertions)]
+        self.act_for_capture(window, cx);
         let Some(task) = needle.and_then(|id| library(cx).task(id)).cloned() else { return };
         let mut above = task.parent_id.clone();
         while let Some(id) = above.take().filter(|id| self.opened.insert(id.clone())) {
@@ -743,7 +776,23 @@ impl Focusable for Page {
 }
 
 impl Render for Page {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let phone = crate::touch::is_phone(window, cx);
+        self.touch.on = crate::touch::is_touch(window, cx);
+        self.touch.wide = !phone;
+        let card = crate::touch::in_place(window, cx);
+        if self.touch.card != card {
+            self.touch.card = card;
+            // Turned round with a to-do open: it goes where it now has room.
+            if !phone && self.chosen.is_some() {
+                let page = cx.entity();
+                cx.defer(move |cx| page.update(cx, |_, cx| cx.emit(if card { PanelRequest::Hide(DETAILS) } else { PanelRequest::Show(DETAILS) })));
+            }
+        }
+        self.shown.set_narrow(phone, cx);
+        if self.touch.on {
+            return self.touch_body(cx);
+        }
         let gone = self.gone(cx);
         let laid = self.shown.view().filter(|_| !gone);
         let centred = kept::with(|s: &settings::Tally| s.centered_content);
@@ -797,8 +846,7 @@ impl Render for Page {
                 } else if self.rows.is_empty() && layouts::display(&self.spot).filter.is_on() {
                     let spot = self.spot.clone();
                     this.child(Empty::new().child(EmptyHeader::new().title(EmptyTitle::new().child("Nothing like that here")).description(EmptyDescription::new().child("A filter hides what is in this list."))).child(Button::new("show-all").outline().small().label("Show all").on_click(move |_, _, cx| {
-                        let now = kept::with(|s: &settings::Tally| layouts::chosen(s, &spot));
-                        layouts::set_display(&spot, Display { filter: Filter::default(), ..now }, cx);
+                        layouts::show_all(&spot, cx);
                     })))
                 } else if self.rows.is_empty() {
                     this.child(Empty::new().child(EmptyHeader::new().title(EmptyTitle::new().child("Nothing here")).description(EmptyDescription::new().child(empty(&self.spot)))))
@@ -806,7 +854,43 @@ impl Render for Page {
                     this.relative().child(rows.size_full()).when_some(self.held_section(cx), |this, section| this.child(div().id("held-section").absolute().top_0().left_0().right_0().bg(cx.theme().background).child(column(div()).child(section)))).vertical_scrollbar(&self.list)
                 }
             }))
+            .into_any_element()
     }
+}
+
+fn empty_trash(window: &mut Window, cx: &mut App) {
+    menus::confirm("Empty the Trash?", "Every to-do in it is deleted for good. This can’t be undone.", "Empty Trash", |_, cx| _ = change(cx, |l| l.empty_trash()), window, cx);
+}
+
+fn emoji_project(id: String, window: &mut Window, cx: &mut App) {
+    let now = library(cx).project(&id).map(|p| p.emoji.clone()).unwrap_or_default();
+    menus::ask_words("Project Emoji", "One emoji, or nothing", &now, true, move |sign, _, cx| _ = change(cx, |l| l.edit_project(&id, |p| p.emoji = menus::one_sign(&sign))), window, cx);
+}
+
+fn describe_project(id: String, window: &mut Window, cx: &mut App) {
+    let now = library(cx).project(&id).map(|p| p.notes.clone()).unwrap_or_default();
+    menus::ask_words("Description", "What this project is for", &now, true, move |words, _, cx| _ = change(cx, |l| l.edit_project(&id, |p| p.notes = words)), window, cx);
+}
+
+/// What can be done to a section.
+fn section_menu(menu: PopupMenu, id: &str, title: &str, note: &str) -> PopupMenu {
+    let (rename, delete, name) = (id.to_string(), id.to_string(), title.to_string());
+    let (describe, about, up, down) = (id.to_string(), note.to_string(), id.to_string(), id.to_string());
+    menu.item(menus::item("Rename", "pencil", move |window, cx| {
+        let id = rename.clone();
+        menus::ask_name("Rename Section", &name, move |name, _, cx| _ = change(cx, |l| l.edit_heading(&id, |h| h.title = name)), window, cx);
+    }))
+    .item(menus::item(if note.is_empty() { "Add Description" } else { "Edit Description" }, "text-align-start", move |window, cx| {
+        let id = describe.clone();
+        menus::ask_words("Description", "What this section is for", &about, true, move |words, _, cx| _ = change(cx, |l| l.edit_heading(&id, |h| h.description = words)), window, cx);
+    }))
+    .item(menus::item("Move Up", "arrow-up", move |_, cx| move_section(&up, -1, cx)))
+    .item(menus::item("Move Down", "arrow-down", move |_, cx| move_section(&down, 1, cx)))
+    .separator()
+    .item(menus::item("Delete Section", "trash", move |window, cx| {
+        let id = delete.clone();
+        menus::confirm("Delete this section?", "Its to-dos stay in the project. This can’t be undone.", "Delete Section", move |_, cx| _ = change(cx, |l| l.delete_heading(&id)), window, cx);
+    }))
 }
 
 /// Move a section `by` places among its project's.

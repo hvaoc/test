@@ -185,9 +185,13 @@ pub fn ask_colour(now: &str, done: impl Fn(String, &mut App) + 'static, window: 
 pub fn view(menu: PopupMenu, id: &str) -> PopupMenu {
     let (edit, delete) = (id.to_string(), id.to_string());
     menu.item(item("Edit View", "pencil", move |window, cx| crate::builder::open(Some(&edit), window, cx))).separator().item(item("Delete View", "trash", move |window, cx| {
-        let id = delete.clone();
-        confirm("Delete this view?", "The to-dos in it are kept. This can’t be undone.", "Delete View", move |_, cx| _ = change(cx, |l| l.delete_view(&id)), window, cx);
+        delete_view(&delete, window, cx);
     }))
+}
+
+pub fn delete_view(id: &str, window: &mut Window, cx: &mut App) {
+    let id = id.to_string();
+    confirm("Delete this view?", "The to-dos in it are kept. This can’t be undone.", "Delete View", move |_, cx| _ = change(cx, |l| l.delete_view(&id)), window, cx);
 }
 
 /// Ask before what cannot be undone.

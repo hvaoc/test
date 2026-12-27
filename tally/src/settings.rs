@@ -166,7 +166,7 @@ fn general() -> SettingPage {
         ]),
     ]);
     // A page can't look into another app's folder.
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "ios", target_os = "android")))]
     let page = page.group(
         SettingGroup::new().title("The older app").items([SettingItem::new(
             "Import its to-dos",
@@ -203,7 +203,13 @@ fn zones(window: &mut Window, cx: &mut App) -> Entity<Zones> {
 }
 
 fn appearance() -> SettingPage {
-    SettingPage::new("Appearance").icon(Icon::new(FileIcon("palette"))).groups([
+    let page = SettingPage::new("Appearance").icon(Icon::new(FileIcon("palette")));
+    let theme = SettingGroup::new().items([SettingItem::new("Theme", dotts_shell::settings_window::theme_field()).layout(Axis::Vertical)]);
+    // A phone's window is the screen, and its own settings size the words.
+    if cfg!(any(target_os = "ios", target_os = "android")) {
+        return page.groups([theme]);
+    }
+    page.groups([
         SettingGroup::new().items([switch("Centre the page", "Lists in a column down the middle of a wide window.", |s| s.centered_content, |s, on| s.centered_content = on)]),
         SettingGroup::new().items([
             SettingItem::new(
@@ -220,6 +226,6 @@ fn appearance() -> SettingPage {
                 ),
             ),
         ]),
-        SettingGroup::new().items([SettingItem::new("Theme", dotts_shell::settings_window::theme_field()).layout(Axis::Vertical)]),
+        theme,
     ])
 }

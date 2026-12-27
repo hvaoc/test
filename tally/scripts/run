@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Build the app and start it.
+#
+#   scripts/run desktop [--release]
+#   scripts/run web                                      http://localhost:8790
+#   scripts/run ios     [--release] [-- <launch options>]
+#   scripts/run android [--release] [-- <launch options>]
+#
+# ios takes the booted iPhone or iPad Simulator, or the one DOTTS_SIM names.
+# android takes the running emulator or boots one (AVD names it).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+. scripts/app.sh
+platform="${1:-desktop}"
+[ $# -gt 0 ] && shift
+
+case "$platform" in
+desktop)
+    KIT="$(kit_dir)"
+    . "$KIT/scripts/lib/target.sh"
+    cargo run "$@"
+    ;;
+web)
+    exec scripts/build-web.sh dev --serve
+    ;;
+ios)
+    KIT="$(kit_dir)"
+    . "$KIT/scripts/lib/phone.sh"
+    phone_args "$@"
+    ios_sim_app . "$LIB" "$NAME" "$BUNDLE_ID" ios/Info.plist ios/app.entitlements
+    [ "$RUN" = 0 ] || ios_sim_run "$PHONE_APP" "$BUNDLE_ID"
+    ;;
+android)
+    KIT="$(kit_dir)"
+    . "$KIT/scripts/lib/phone.sh"
+    phone_args "$@"
+    android_apk . "$LIB" "$NAME" "$ANDROID_PACKAGE" android/AndroidManifest.xml
+    [ "$RUN" = 0 ] || android_run "$PHONE_APK" "$ANDROID_PACKAGE" "$LIB"
+    ;;
+*)
+    echo "usage: scripts/run desktop|web|ios|android [options]" >&2
+    exit 2
+    ;;
+esac

@@ -82,8 +82,17 @@ fn flip(value: &mut Value, item: &str) {
 
 /// Ask for a new view, or change `view`.
 pub fn open(view: Option<&str>, window: &mut Window, cx: &mut App) {
-    let title = if view.is_some() { "Edit View" } else { "New View" };
     let builder = cx.new(|cx| Builder::new(view, window, cx));
+    show(if view.is_some() { "Edit View" } else { "New View" }, builder, window, cx);
+}
+
+/// A new view that starts from `query`.
+pub fn open_with(query: Query, window: &mut Window, cx: &mut App) {
+    let builder = cx.new(|cx| Builder::of(None, query, window, cx));
+    show("New View", builder, window, cx);
+}
+
+fn show(title: &'static str, builder: Entity<Builder>, window: &mut Window, cx: &mut App) {
     let shown = builder.clone();
     dotts_shell::wake::open_dialog(window, cx, move |dialog, _, _| {
         let builder = shown.clone();
@@ -95,8 +104,12 @@ pub fn open(view: Option<&str>, window: &mut Window, cx: &mut App) {
 
 impl Builder {
     fn new(view: Option<&str>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::of(view, Query::default(), window, cx)
+    }
+
+    fn of(view: Option<&str>, start: Query, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let known = view.and_then(|id| library(cx).view(id)).cloned();
-        let (name, colour, icon, query) = known.map_or_else(|| (String::new(), looks::COLOURS[0].1.to_string(), looks::VIEW_ICONS[0].0.to_string(), Query::default()), |v| (v.name, v.color, v.icon, v.query));
+        let (name, colour, icon, query) = known.map_or_else(|| (String::new(), looks::COLOURS[0].1.to_string(), looks::VIEW_ICONS[0].0.to_string(), start), |v| (v.name, v.color, v.icon, v.query));
         let start = looks::colour(&colour, cx);
         let any = cx.new(|cx| ColorPickerState::new(window, cx).default_value(start));
         let picked = cx.subscribe(&any, |this: &mut Self, _, event: &ColorPickerEvent, cx| {

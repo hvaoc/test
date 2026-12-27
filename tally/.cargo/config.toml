@@ -1,0 +1,4 @@
+# A debug build's draw nests deeper than the 2 MB libtest gives a test's
+# thread.
+[env]
+RUST_MIN_STACK = "8388608"

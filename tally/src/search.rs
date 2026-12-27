@@ -102,7 +102,7 @@ fn search(_: &[PathBuf], ask: &Ask) -> Outcome {
 }
 
 /// Where the words are in the title, as far as they are there whole.
-fn ranges(title: &str, words: &str) -> Vec<std::ops::Range<usize>> {
+pub fn ranges(title: &str, words: &str) -> Vec<std::ops::Range<usize>> {
     let lower = title.to_lowercase();
     if lower.len() != title.len() {
         return Vec::new();

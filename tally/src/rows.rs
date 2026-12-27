@@ -32,6 +32,8 @@ pub struct Section {
     pub heading: Option<String>,
     pub folded: bool,
     pub list: Option<SmartList>,
+    /// The day it is, in Upcoming.
+    pub day: Option<String>,
 }
 
 type Part<'a> = (Option<Section>, Vec<&'a Task>);
@@ -128,7 +130,7 @@ fn project<'a>(id: &str, library: &'a Library, settings: &Tally) -> Vec<Part<'a>
     let mut parts = vec![(None, under(None).0)];
     parts.extend(headings.iter().map(|heading| {
         let (tasks, (done, all)) = under(Some(&heading.id));
-        let section = Section { title: heading.title.clone(), note: heading.description.clone(), done, all, heading: Some(heading.id.clone()), folded: heading.collapsed, list: None };
+        let section = Section { title: heading.title.clone(), note: heading.description.clone(), done, all, heading: Some(heading.id.clone()), folded: heading.collapsed, ..Section::default() };
         (Some(section), tasks)
     }));
     parts
@@ -172,7 +174,7 @@ fn list_parts<'a>(list: SmartList, state: &'a State, now: &Now) -> Vec<Part<'a>>
         SmartList::Upcoming => {
             let mut days: BTreeMap<&str, Vec<&Task>> = BTreeMap::new();
             tasks.into_iter().for_each(|t| days.entry(t.day().unwrap_or_default()).or_default().push(t));
-            days.into_iter().map(|(day, tasks)| (Some(Section { title: dates::relative(day, now), note: dates::long(day), ..Section::default() }), tasks)).collect()
+            days.into_iter().map(|(day, tasks)| (Some(Section { title: dates::relative(day, now), note: dates::long(day), day: Some(day.to_string()), ..Section::default() }), tasks)).collect()
         }
         SmartList::Logbook => {
             // Already the latest first.

@@ -250,6 +250,7 @@ impl AccountView {
             .children(self.asked.line())
             .child(
                 h_flex()
+                    .flex_wrap()
                     .gap_3()
                     .child(Button::new("go-on").primary().label(act).loading(busy).disabled(!ready || busy).on_click(cx.listener(|this, _, window, cx| this.go_on(window, cx))))
                     .when(step == Step::In, |this| this.child(to("sign-up", "Create an account", Step::Up, cx)).child(to("forgot", "Forgot your password?", Step::Forgot, cx)))
