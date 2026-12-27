@@ -116,7 +116,7 @@ fn draw_at_size(cx: &mut App) {
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", target_os = "ios", target_os = "android")))]
 pub fn run() {
     gpui_kit::application().with_assets(dotts_shell::assets::Assets).run(|cx| {
         boot(cx);
